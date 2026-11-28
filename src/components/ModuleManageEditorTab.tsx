@@ -42,8 +42,11 @@ import {
   buildPreAssessmentQuestions
 } from '../utils/pathwayHelpers';
 import tpackImg from '../assets/images/bd_tpack_teacher_1794726527783.jpg';
-import pedagogyImg from '../assets/images/bd_pedagogy_teacher_1794726528448.jpg';
-import researchImg from '../assets/images/bd_research_teachers_1794726528020.jpg';
+import {
+  ACADEMIES,
+  ACADEMY_FALLBACK_IMAGE,
+  normalizeCourseCategory
+} from '../data/academiesData';
 
 interface ModuleManageEditorTabProps {
   allManagedCourses: Course[];
@@ -64,31 +67,28 @@ interface ModuleManageEditorTabProps {
 type EditorSection = 'basic' | 'lessons' | 'pathway' | 'quiz';
 type VisibilityFilter = 'all' | 'visible' | 'hidden';
 
+const ACADEMY_DEFAULT_THEME: Record<
+  Exclude<CourseCategory, 'all'>,
+  Lesson['visualTheme']
+> = {
+  'teaching-excellence': 'pedagogy-5e',
+  'digital-ai-educator': 'tpack-venn',
+  'child-development-wellbeing': 'classroom-collab',
+  'professional-growth': 'action-research',
+  'educational-leadership': 'action-research'
+};
+
 const CATEGORY_OPTIONS: {
   id: Exclude<CourseCategory, 'all'>;
   label: string;
   presetImage: string;
   theme: Lesson['visualTheme'];
-}[] = [
-  {
-    id: 'tpack-tech',
-    label: 'টিপ্যাক ও প্রযুক্তি',
-    presetImage: tpackImg,
-    theme: 'tpack-venn'
-  },
-  {
-    id: 'pedagogy-eval',
-    label: 'পেডাগজি ও মূল্যায়ন',
-    presetImage: pedagogyImg,
-    theme: 'pedagogy-5e'
-  },
-  {
-    id: 'research-leadership',
-    label: 'গবেষণা ও নেতৃত্ব',
-    presetImage: researchImg,
-    theme: 'action-research'
-  }
-];
+}[] = ACADEMIES.map((a) => ({
+  id: a.id,
+  label: a.categoryLabel,
+  presetImage: ACADEMY_FALLBACK_IMAGE[a.id],
+  theme: ACADEMY_DEFAULT_THEME[a.id]
+}));
 
 const VISUAL_THEME_OPTIONS: { id: Lesson['visualTheme']; label: string }[] = [
   { id: 'tpack-venn', label: 'TPACK ভেন ডায়াগ্রাম' },
@@ -149,8 +149,8 @@ function createNewModuleDraft(): CustomCourseRecord {
     id,
     title: '',
     subtitle: '',
-    category: 'tpack-tech',
-    categoryLabel: 'টিপ্যাক ও প্রযুক্তি',
+    category: 'teaching-excellence',
+    categoryLabel: 'Academy 01 · Teaching Excellence',
     levelLabel: 'সকল স্তরের শিক্ষক',
     cpdHoursLabel: '৬ CPD ঘণ্টা',
     totalDurationLabel: '১টি মডিউল · ৬ CPD ঘণ্টা',
@@ -508,11 +508,7 @@ export const ModuleManageEditorTab: React.FC<ModuleManageEditorTabProps> = ({
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text()) as Partial<CustomCourseRecord>;
-      const cat =
-        parsed.category === 'pedagogy-eval' ||
-        parsed.category === 'research-leadership'
-          ? parsed.category
-          : 'tpack-tech';
+      const cat = normalizeCourseCategory(parsed.category);
       const catMeta =
         CATEGORY_OPTIONS.find((o) => o.id === cat) ?? CATEGORY_OPTIONS[0];
       const newId = `course-${Date.now().toString(36)}`;
@@ -820,9 +816,11 @@ export const ModuleManageEditorTab: React.FC<ModuleManageEditorTabProps> = ({
               {(
                 [
                   { id: 'all', label: 'সব' },
-                  { id: 'tpack-tech', label: 'টিপ্যাক' },
-                  { id: 'pedagogy-eval', label: 'পেডাগজি' },
-                  { id: 'research-leadership', label: 'গবেষণা' }
+                  { id: 'teaching-excellence', label: 'একাডেমি ০১' },
+                  { id: 'digital-ai-educator', label: 'একাডেমি ০২' },
+                  { id: 'child-development-wellbeing', label: 'একাডেমি ০৩' },
+                  { id: 'professional-growth', label: 'একাডেমি ০৪' },
+                  { id: 'educational-leadership', label: 'একাডেমি ০৫' }
                 ] as { id: CourseCategory; label: string }[]
               ).map((cat) => (
                 <button

@@ -30,6 +30,10 @@ import {
   UserPlanTier
 } from './types/lms';
 import { sanitizeSafeMediaUrl } from './utils/accessHelpers';
+import {
+  getAcademyLabel,
+  normalizeCourseCategory
+} from './data/academiesData';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -164,15 +168,15 @@ export async function createInitialUserAndProgress(
 
   const progressPayload = {
     userId: user.uid,
-    completedLessonIds: clampStringList(localProgress.completedLessonIds, 50),
-    readMaterialIds: clampStringList(localProgress.readMaterialIds, 50),
+    completedLessonIds: clampStringList(localProgress.completedLessonIds, 200),
+    readMaterialIds: clampStringList(localProgress.readMaterialIds, 200),
     registeredSessionIds: clampStringList(localProgress.registeredSessionIds, 50),
-    quizResults: clampRecord(localProgress.quizResults, 20),
+    quizResults: clampRecord(localProgress.quizResults, 100),
     unlockedAchievementDates: clampRecord(
       localProgress.unlockedAchievementDates,
-      30
+      40
     ),
-    lessonNotes: clampRecord(localProgress.lessonNotes, 50),
+    lessonNotes: clampRecord(localProgress.lessonNotes, 200),
     studySecondsByDate: clampRecord(localProgress.studySecondsByDate, 366),
     activityCountByDate: clampRecord(localProgress.activityCountByDate, 366),
     helpfulDiscussionIds: clampStringList(
@@ -204,15 +208,15 @@ export async function createInitialProgressDoc(
   const progressPath = `users/${uid}/progress/main`;
   const progressPayload = {
     userId: uid,
-    completedLessonIds: clampStringList(localProgress.completedLessonIds, 50),
-    readMaterialIds: clampStringList(localProgress.readMaterialIds, 50),
+    completedLessonIds: clampStringList(localProgress.completedLessonIds, 200),
+    readMaterialIds: clampStringList(localProgress.readMaterialIds, 200),
     registeredSessionIds: clampStringList(localProgress.registeredSessionIds, 50),
-    quizResults: clampRecord(localProgress.quizResults, 20),
+    quizResults: clampRecord(localProgress.quizResults, 100),
     unlockedAchievementDates: clampRecord(
       localProgress.unlockedAchievementDates,
-      30
+      40
     ),
-    lessonNotes: clampRecord(localProgress.lessonNotes, 50),
+    lessonNotes: clampRecord(localProgress.lessonNotes, 200),
     studySecondsByDate: clampRecord(localProgress.studySecondsByDate, 366),
     activityCountByDate: clampRecord(localProgress.activityCountByDate, 366),
     helpfulDiscussionIds: clampStringList(
@@ -264,15 +268,15 @@ export async function updateCloudLearnerProgress(
   const progressPath = `users/${uid}/progress/main`;
   try {
     await updateDoc(doc(db, 'users', uid, 'progress', 'main'), {
-      completedLessonIds: clampStringList(progress.completedLessonIds, 50),
-      readMaterialIds: clampStringList(progress.readMaterialIds, 50),
+      completedLessonIds: clampStringList(progress.completedLessonIds, 200),
+      readMaterialIds: clampStringList(progress.readMaterialIds, 200),
       registeredSessionIds: clampStringList(progress.registeredSessionIds, 50),
-      quizResults: clampRecord(progress.quizResults, 20),
+      quizResults: clampRecord(progress.quizResults, 100),
       unlockedAchievementDates: clampRecord(
         progress.unlockedAchievementDates,
-        30
+        40
       ),
-      lessonNotes: clampRecord(progress.lessonNotes, 50),
+      lessonNotes: clampRecord(progress.lessonNotes, 200),
       studySecondsByDate: clampRecord(progress.studySecondsByDate, 366),
       activityCountByDate: clampRecord(progress.activityCountByDate, 366),
       helpfulDiscussionIds: clampStringList(
@@ -314,11 +318,14 @@ export async function saveCloudCourse(
   const courseId = sanitizeId(course.id, 'course');
   const coursePath = `courses/${courseId}`;
 
+  const normalizedCourseCategory = normalizeCourseCategory(course.category);
   const baseFields: Record<string, unknown> = {
     title: clampString(course.title, 160) || 'নতুন প্রশিক্ষণ কোর্স',
     subtitle: clampString(course.subtitle, 240),
-    category: course.category,
-    categoryLabel: clampString(course.categoryLabel, 80) || 'টিপ্যাক ও প্রযুক্তি',
+    category: normalizedCourseCategory,
+    categoryLabel:
+      clampString(course.categoryLabel, 80) ||
+      getAcademyLabel(normalizedCourseCategory),
     levelLabel: clampString(course.levelLabel, 80) || 'সকল স্তরের শিক্ষক',
     cpdHoursLabel: clampString(course.cpdHoursLabel, 60) || '৬ CPD ঘণ্টা',
     totalDurationLabel:
@@ -395,11 +402,14 @@ export async function saveCloudMaterial(
   const materialId = sanitizeId(material.id, 'mat');
   const materialPath = `materials/${materialId}`;
 
+  const normalizedMaterialCategory = normalizeCourseCategory(material.category);
   const baseFields = {
     courseId: sanitizeId(material.courseId, 'tpack-digital-teaching'),
     courseTitle: clampString(material.courseTitle, 160) || 'TPACK Academy কোর্স',
-    category: material.category,
-    categoryLabel: clampString(material.categoryLabel, 80) || 'টিপ্যাক ও প্রযুক্তি',
+    category: normalizedMaterialCategory,
+    categoryLabel:
+      clampString(material.categoryLabel, 80) ||
+      getAcademyLabel(normalizedMaterialCategory),
     title: clampString(material.title, 160) || 'প্রশিক্ষণ উপকরণ',
     formatLabel: clampString(material.formatLabel, 60) || 'হ্যান্ডআউট',
     readTime: clampString(material.readTime, 40) || '৫ মিনিট পাঠ',

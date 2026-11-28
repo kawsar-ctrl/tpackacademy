@@ -25,6 +25,7 @@ import { EcoImage } from './EcoImage';
 import { GlassTiltCard } from './GlassTiltCard';
 import { toBengaliDigits } from '../utils/lmsHelpers';
 import { computeCoursePathwayStatus } from '../utils/pathwayHelpers';
+import { ACADEMIES, getAcademyMeta } from '../data/academiesData';
 
 interface CourseCarouselSectionProps {
   courses: Course[];
@@ -43,10 +44,8 @@ interface CourseCarouselSectionProps {
 }
 
 const CATEGORY_TABS: { id: CourseCategory; label: string }[] = [
-  { id: 'all', label: 'সব মডিউল' },
-  { id: 'tpack-tech', label: 'টিপ্যাক ও প্রযুক্তি' },
-  { id: 'pedagogy-eval', label: 'পেডাগজি ও মূল্যায়ন' },
-  { id: 'research-leadership', label: 'গবেষণা ও নেতৃত্ব' }
+  { id: 'all', label: 'সব একাডেমি' },
+  ...ACADEMIES.map((a) => ({ id: a.id, label: a.shortLabel }))
 ];
 
 function formatTwoDigitBn(num: number): string {
@@ -613,6 +612,30 @@ export const CourseCarouselSection: React.FC<CourseCarouselSectionProps> = ({
           </div>
         )}
       </div>
+
+      {(() => {
+        const activeAcademy = getAcademyMeta(categoryFilter);
+        if (!activeAcademy) return null;
+        return (
+          <div className="glass-well rounded-2xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-[#15803D]">
+                {activeAcademy.code} · {activeAcademy.titleEn} ({activeAcademy.titleBn})
+              </div>
+              <div className="text-xs text-[#3F5247]">
+                {activeAcademy.focusEn} — {activeAcademy.descriptionBn}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onCategoryChange('all')}
+              className="text-xs font-semibold text-[#15803D] hover:underline whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              সব একাডেমি দেখুন
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Empty State or Course Display */}
       {courses.length === 0 ? (

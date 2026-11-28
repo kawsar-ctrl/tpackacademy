@@ -116,8 +116,9 @@ function createEmptyMaterialDraft(courses: Course[]): UploadedMaterialItem {
     courseId: targetCourse?.id ?? 'tpack-digital-teaching',
     courseTitle:
       targetCourse?.title ?? 'TPACK ফ্রেমওয়ার্ক ও ডিজিটাল শিক্ষণ দক্ষতা',
-    category: targetCourse?.category ?? 'tpack-tech',
-    categoryLabel: targetCourse?.categoryLabel ?? 'টিপ্যাক ও প্রযুক্তি',
+    category: targetCourse?.category ?? 'teaching-excellence',
+    categoryLabel:
+      targetCourse?.categoryLabel ?? 'Academy 01 · Teaching Excellence',
     title: '',
     formatLabel: 'হ্যান্ডআউট',
     readTime: '৫ মিনিট পাঠ',

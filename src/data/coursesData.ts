@@ -7,6 +7,7 @@ import { MODERN_SPECIALIZED_COURSES } from './modernCoursesExtra';
 import { FRAMEWORK_COURSES_BATCH_1 } from './frameworkCoursesBatch1';
 import { FRAMEWORK_COURSES_BATCH_2 } from './frameworkCoursesBatch2';
 import { FRAMEWORK_COURSES_BATCH_3 } from './frameworkCoursesBatch3';
+import { LEADERSHIP_ACADEMY_COURSES } from './leadershipAcademyCourses';
 
 export const HERO_IMAGE_PATH = heroEcoImg;
 
@@ -15,8 +16,8 @@ export const COURSES: Course[] = [
     id: 'tpack-digital-teaching',
     title: '০১ · TPACK ফ্রেমওয়ার্ক ও ডিজিটাল শিক্ষণ দক্ষতা',
     subtitle: 'প্রযুক্তি, পেডাগজি ও বিষয়জ্ঞানের সমন্বয়ে আধুনিক স্মার্ট শ্রেণিকক্ষ পরিচালনা',
-    category: 'tpack-tech',
-    categoryLabel: 'টিপ্যাক ও প্রযুক্তি',
+    category: 'digital-ai-educator',
+    categoryLabel: 'Academy 02 · Digital & AI Educator',
     levelLabel: 'সকল স্তরের শিক্ষক',
     cpdHoursLabel: '১২ CPD ঘণ্টা',
     totalDurationLabel: '৪টি মডিউল · ১২ CPD ঘণ্টা',
@@ -274,8 +275,8 @@ export const COURSES: Course[] = [
     id: 'modern-pedagogy-assessment',
     title: '০২ · আধুনিক পেডাগজি, শ্রেণিকক্ষ ব্যবস্থাপনা ও মূল্যায়ন',
     subtitle: 'ব্লুমস ট্যাক্সোনমি, ৫ই মডেল, রুব্রিক-ভিত্তিক মূল্যায়ন ও অন্তর্ভুক্তিমূলক শিক্ষণ',
-    category: 'pedagogy-eval',
-    categoryLabel: 'পেডাগজি ও মূল্যায়ন',
+    category: 'teaching-excellence',
+    categoryLabel: 'Academy 01 · Teaching Excellence',
     levelLabel: 'প্রাথমিক ও মাধ্যমিক শিক্ষক',
     cpdHoursLabel: '১০ CPD ঘণ্টা',
     totalDurationLabel: '৪টি মডিউল · ১০ CPD ঘণ্টা',
@@ -526,8 +527,8 @@ export const COURSES: Course[] = [
     id: 'research-leadership-communication',
     title: '০৩ · অ্যাকশন রিসার্চ, যোগাযোগ ও শিক্ষক নেতৃত্ব',
     subtitle: 'শ্রেণিকক্ষ গবেষণা, প্রজেক্ট-বেজড লার্নিং (PBL), অভিভাবক সংযোগ ও পেশাগত পোর্টফোলিও',
-    category: 'research-leadership',
-    categoryLabel: 'গবেষণা ও নেতৃত্ব',
+    category: 'professional-growth',
+    categoryLabel: 'Academy 04 · Professional Growth',
     levelLabel: 'অভিজ্ঞ ও প্রধান শিক্ষক',
     cpdHoursLabel: '১০ CPD ঘণ্টা',
     totalDurationLabel: '৪টি মডিউল · ১০ CPD ঘণ্টা',
@@ -777,7 +778,8 @@ export const COURSES: Course[] = [
   ...MODERN_SPECIALIZED_COURSES,
   ...FRAMEWORK_COURSES_BATCH_1,
   ...FRAMEWORK_COURSES_BATCH_2,
-  ...FRAMEWORK_COURSES_BATCH_3
+  ...FRAMEWORK_COURSES_BATCH_3,
+  ...LEADERSHIP_ACADEMY_COURSES
 ];
 
 export const TRAINING_SESSIONS: TrainingSession[] = [
@@ -983,8 +985,8 @@ export const CPD_DEADLINES: CpdDeadline[] = [
     icsStart: '20261222T170000Z',
     icsEnd: '20261222T175900Z',
     courseId: 'tpack-digital-teaching',
-    courseTitle: 'সকল ৩৩টি CPD ও স্মার্ট ফ্রেমওয়ার্ক কোর্স',
-    cpdCreditsLabel: '৩০৪ CPD ঘণ্টা ট্র্যাক',
+    courseTitle: 'সকল ৩৬টি CPD ও ৫ একাডেমি কোর্স',
+    cpdCreditsLabel: '৩৩২ CPD ঘণ্টা ট্র্যাক',
     requirementSummary:
       'সবগুলো কোর্সের CPD সার্টিফিকেট ডাউনলোড ও শিক্ষণ উপকরণ লাইব্রেরি সংরক্ষণ সম্পন্ন করার চূড়ান্ত তারিখ।',
     targetTab: 'certificate',

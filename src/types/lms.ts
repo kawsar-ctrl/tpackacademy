@@ -1,4 +1,11 @@
-export type CourseCategory = 'all' | 'tpack-tech' | 'pedagogy-eval' | 'research-leadership';
+export type AcademyId =
+  | 'teaching-excellence'
+  | 'digital-ai-educator'
+  | 'child-development-wellbeing'
+  | 'professional-growth'
+  | 'educational-leadership';
+
+export type CourseCategory = 'all' | AcademyId;
 
 export type NavTab =
   | 'courses'

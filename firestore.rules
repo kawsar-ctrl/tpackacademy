@@ -60,7 +60,14 @@ service cloud.firestore {
 
     function isValidCategory(cat) {
       return cat is string
-        && (cat == 'tpack-tech' || cat == 'pedagogy-eval' || cat == 'research-leadership');
+        && (cat == 'teaching-excellence'
+          || cat == 'digital-ai-educator'
+          || cat == 'child-development-wellbeing'
+          || cat == 'professional-growth'
+          || cat == 'educational-leadership'
+          || cat == 'tpack-tech'
+          || cat == 'pedagogy-eval'
+          || cat == 'research-leadership');
     }
 
     function isValidUserProfile(data, userId) {
@@ -137,15 +144,15 @@ service cloud.firestore {
         && data.userId.size() <= 128
         && data.userId == userId
         && data.userId == request.auth.uid
-        && isValidStringList(data.completedLessonIds, 50)
-        && isValidStringList(data.readMaterialIds, 50)
+        && isValidStringList(data.completedLessonIds, 200)
+        && isValidStringList(data.readMaterialIds, 200)
         && isValidStringList(data.registeredSessionIds, 50)
         && data.quizResults is map
-        && data.quizResults.size() <= 40
+        && data.quizResults.size() <= 100
         && data.unlockedAchievementDates is map
         && data.unlockedAchievementDates.size() <= 40
         && data.lessonNotes is map
-        && data.lessonNotes.size() <= 80
+        && data.lessonNotes.size() <= 200
         && data.studySecondsByDate is map
         && data.studySecondsByDate.size() <= 366
         && data.activityCountByDate is map

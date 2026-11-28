@@ -257,6 +257,47 @@ export const ACHIEVEMENTS: AchievementDefinition[] = [
         progressLabel: `${toBengaliDigits(doneLessons)}/${toBengaliDigits(totalLessons)} মডিউল · ${toBengaliDigits(passedQuizzes)}/${toBengaliDigits(courses.length)} কুইজ`
       };
     }
+  },
+  {
+    id: 'five-academy-explorer',
+    titleEn: '5-Academy All-Rounder',
+    titleBn: 'পঞ্চ-একাডেমি সমন্বয়ক',
+    category: 'cpd-milestone',
+    categoryLabel: 'সামগ্রিক মাইলফলক',
+    tier: 'gold',
+    tierLabel: '৫ একাডেমি সম্মাননা',
+    iconKey: 'compass',
+    description:
+      'Teaching Excellence, Digital & AI, Child Development, Professional Growth ও Educational Leadership—৫টি একাডেমির প্রতিটি থেকে অন্তত ১টি মডিউল সম্পন্ন করুন।',
+    criteriaLabel: '৫টি একাডেমির প্রতিটি থেকে অন্তত ১টি মডিউল সম্পন্ন',
+    targetTab: 'classroom',
+    targetCourseId: 'education-leadership-modern',
+    ctaLabel: '৫ একাডেমি দেখুন',
+    evaluate: (progress, courses) => {
+      const academyIds = [
+        'teaching-excellence',
+        'digital-ai-educator',
+        'child-development-wellbeing',
+        'professional-growth',
+        'educational-leadership'
+      ];
+      const completedAcademies = academyIds.filter((academyId) =>
+        courses.some(
+          (course) =>
+            course.category === academyId &&
+            course.lessons.some((lesson) =>
+              progress.completedLessonIds.includes(lesson.id)
+            )
+        )
+      ).length;
+      return {
+        unlocked: completedAcademies >= academyIds.length,
+        current: completedAcademies,
+        target: academyIds.length,
+        percentage: Math.round((completedAcademies / academyIds.length) * 100),
+        progressLabel: `${toBengaliDigits(completedAcademies)}/${toBengaliDigits(academyIds.length)} একাডেমি`
+      };
+    }
   }
 ];
 

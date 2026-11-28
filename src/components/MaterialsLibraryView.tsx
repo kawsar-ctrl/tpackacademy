@@ -21,6 +21,7 @@ import {
 import { downloadMaterialHandout, toBengaliDigits } from '../utils/lmsHelpers';
 import { parseVideoSource } from '../utils/accessHelpers';
 import { getMaterialVideoBlob } from '../utils/videoStorage';
+import { ACADEMIES } from '../data/academiesData';
 
 interface MaterialsLibraryViewProps {
   courses: Course[];
@@ -278,10 +279,8 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
         <div className="flex flex-wrap items-center gap-1 p-1.5 glass-well rounded-xl w-fit">
           {(
             [
-              { id: 'all', label: 'সকল মডিউল' },
-              { id: 'tpack-tech', label: 'টিপ্যাক ও প্রযুক্তি' },
-              { id: 'pedagogy-eval', label: 'পেডাগজি ও মূল্যায়ন' },
-              { id: 'research-leadership', label: 'গবেষণা ও নেতৃত্ব' }
+              { id: 'all', label: 'সকল একাডেমি' },
+              ...ACADEMIES.map((a) => ({ id: a.id, label: a.shortLabel }))
             ] as { id: CourseCategory; label: string }[]
           ).map((tab) => (
             <button

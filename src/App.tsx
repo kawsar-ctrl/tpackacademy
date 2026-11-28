@@ -89,9 +89,14 @@ import { AccessUpgradeModal } from './components/AccessUpgradeModal';
 import { TrainingScheduleSection } from './components/TrainingScheduleSection';
 import { GlassTiltCard } from './components/GlassTiltCard';
 import { CourseCarouselSection } from './components/CourseCarouselSection';
+import { AcademyShowcaseSection } from './components/AcademyShowcaseSection';
 import { SmartPdFrameworkSection } from './components/SmartPdFrameworkSection';
 import { TeacherTrainingCalendarView } from './components/TeacherTrainingCalendarView';
 import { AdminPanelView } from './components/AdminPanelView';
+import {
+  getAcademyLabel,
+  normalizeCourseCategory
+} from './data/academiesData';
 import {
   getLocalDateKey,
   hasLessonNoteContent,
@@ -136,12 +141,43 @@ function loadPathwayProgress(): CertificationPathwayProgress {
   }
 }
 
+const LEGACY_CATEGORY_LABELS = new Set([
+  'টিপ্যাক ও প্রযুক্তি',
+  'পেডাগজি ও মূল্যায়ন',
+  'গবেষণা ও নেতৃত্ব'
+]);
+
+function resolveAcademyCategoryLabel(
+  category: ReturnType<typeof normalizeCourseCategory>,
+  rawLabel: unknown
+): string {
+  if (
+    typeof rawLabel === 'string' &&
+    rawLabel.trim().length > 0 &&
+    !LEGACY_CATEGORY_LABELS.has(rawLabel.trim())
+  ) {
+    return rawLabel;
+  }
+  return getAcademyLabel(category);
+}
+
 function loadCustomCourses(): CustomCourseRecord[] {
   try {
     const raw = window.localStorage.getItem(CUSTOM_COURSES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as CustomCourseRecord[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as CustomCourseRecord[]).map((item) => {
+      const normalizedCategory = normalizeCourseCategory(item.category);
+      return {
+        ...item,
+        category: normalizedCategory,
+        categoryLabel: resolveAcademyCategoryLabel(
+          normalizedCategory,
+          item.categoryLabel
+        )
+      };
+    });
   } catch {
     return [];
   }
@@ -172,7 +208,18 @@ function loadUploadedMaterials(): UploadedMaterialItem[] {
     const raw = window.localStorage.getItem(UPLOADED_MATERIALS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as UploadedMaterialItem[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as UploadedMaterialItem[]).map((item) => {
+      const normalizedCategory = normalizeCourseCategory(item.category);
+      return {
+        ...item,
+        category: normalizedCategory,
+        categoryLabel: resolveAcademyCategoryLabel(
+          normalizedCategory,
+          item.categoryLabel
+        )
+      };
+    });
   } catch {
     return [];
   }
@@ -182,10 +229,7 @@ function parseCloudCourseDoc(
   docId: string,
   data: Record<string, unknown>
 ): CustomCourseRecord {
-  const category =
-    data.category === 'pedagogy-eval' || data.category === 'research-leadership'
-      ? data.category
-      : 'tpack-tech';
+  const category = normalizeCourseCategory(data.category);
   const rawPathway =
     data.pathwayConfig && typeof data.pathwayConfig === 'object'
       ? (data.pathwayConfig as CustomCourseRecord['pathwayConfig'])
@@ -199,10 +243,7 @@ function parseCloudCourseDoc(
     title: typeof data.title === 'string' ? data.title : 'কোর্স',
     subtitle: typeof data.subtitle === 'string' ? data.subtitle : '',
     category,
-    categoryLabel:
-      typeof data.categoryLabel === 'string'
-        ? data.categoryLabel
-        : 'টিপ্যাক ও প্রযুক্তি',
+    categoryLabel: resolveAcademyCategoryLabel(category, data.categoryLabel),
     levelLabel:
       typeof data.levelLabel === 'string'
         ? data.levelLabel
@@ -240,10 +281,7 @@ function parseCloudMaterialDoc(
   docId: string,
   data: Record<string, unknown>
 ): UploadedMaterialItem {
-  const category =
-    data.category === 'pedagogy-eval' || data.category === 'research-leadership'
-      ? data.category
-      : 'tpack-tech';
+  const category = normalizeCourseCategory(data.category);
   const rawActivity =
     data.classroomActivity && typeof data.classroomActivity === 'object'
       ? (data.classroomActivity as Record<string, unknown>)
@@ -259,10 +297,7 @@ function parseCloudMaterialDoc(
         ? data.courseTitle
         : 'TPACK Academy কোর্স',
     category,
-    categoryLabel:
-      typeof data.categoryLabel === 'string'
-        ? data.categoryLabel
-        : 'টিপ্যাক ও প্রযুক্তি',
+    categoryLabel: resolveAcademyCategoryLabel(category, data.categoryLabel),
     title: typeof data.title === 'string' ? data.title : 'প্রশিক্ষণ উপকরণ',
     formatLabel:
       typeof data.formatLabel === 'string' ? data.formatLabel : 'হ্যান্ডআউট',
@@ -2224,13 +2259,13 @@ export default function App() {
               <div className="lg:col-span-6 glass-surface rounded-2xl p-7 sm:p-10 flex flex-col justify-between gap-6">
                 <div className="space-y-4">
                   <div className="text-xs font-semibold text-[#15803D]">
-                    TPACK Academy · শিক্ষক পেশাগত দক্ষতা উন্নয়ন (CPD) প্ল্যাটফর্ম
+                    TPACK Academy · ৫টি একাডেমিভিত্তিক শিক্ষক পেশাগত দক্ষতা উন্নয়ন (CPD) প্ল্যাটফর্ম
                   </div>
                   <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-[#132219] leading-[1.18] tracking-tight [text-wrap:balance]">
                     শিক্ষকদের পেশাগত দক্ষতা উন্নয়নের আধুনিক প্রশিক্ষণ প্ল্যাটফর্ম
                   </h1>
                   <p className="text-base text-[#3F5247] leading-relaxed max-w-[60ch]">
-                    TPACK ফ্রেমওয়ার্ক, আধুনিক পেডাগজি, গঠনমূলক মূল্যায়ন রুব্রিক এবং শ্রেণিকক্ষ অ্যাকশন রিসার্চের ওপর সাজানো ভিডিও মডিউল, ডাউনলোডযোগ্য লেসন প্ল্যান ও CPD সার্টিফিকেট।
+                    Teaching Excellence, Digital & AI Educator, Child Development & Wellbeing, Professional Growth এবং Educational Leadership—এই ৫টি একাডেমির অধীনে ভিডিও মডিউল, লেসন প্ল্যান ও CPD সার্টিফিকেট।
                   </p>
                 </div>
 
@@ -2571,6 +2606,16 @@ export default function App() {
                   onOpenClassroom={() => handleOpenCourse(activeCourse.id)}
                 />
 
+                {/* 5 Specialized Academies Overview & Navigator */}
+                <AcademyShowcaseSection
+                  courses={allCourses}
+                  selectedCategory={categoryFilter}
+                  completedLessonIds={progress.completedLessonIds}
+                  quizResults={progress.quizResults}
+                  onSelectAcademy={setCategoryFilter}
+                  onOpenCourse={(courseId) => handleOpenCourse(courseId)}
+                />
+
                 {/* Course Catalog Section with Interactive 3D Carousel */}
                 <CourseCarouselSection
                   courses={filteredCourses}
@@ -2591,7 +2636,7 @@ export default function App() {
                   }}
                 />
 
-                {/* Smart Teacher Professional Development Framework (22 Modules · 4 Pillars · 3 Tiers) */}
+                {/* Smart Teacher Professional Development Framework (36 Modules · 5 Academies · 3 Tiers) */}
                 <SmartPdFrameworkSection
                   courses={allCourses}
                   completedLessonIds={progress.completedLessonIds}

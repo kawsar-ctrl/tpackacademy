@@ -72,11 +72,11 @@
         },
         "completedLessonIds": {
           "type": "array",
-          "description": "IDs of completed course lessons (max 50)."
+          "description": "IDs of completed course lessons (max 200)."
         },
         "readMaterialIds": {
           "type": "array",
-          "description": "IDs of read or downloaded lesson materials (max 50)."
+          "description": "IDs of read or downloaded lesson materials (max 200)."
         },
         "registeredSessionIds": {
           "type": "array",
@@ -153,7 +153,16 @@
         },
         "category": {
           "type": "string",
-          "enum": ["tpack-tech", "pedagogy-eval", "research-leadership"]
+          "enum": [
+            "teaching-excellence",
+            "digital-ai-educator",
+            "child-development-wellbeing",
+            "professional-growth",
+            "educational-leadership",
+            "tpack-tech",
+            "pedagogy-eval",
+            "research-leadership"
+          ]
         },
         "categoryLabel": {
           "type": "string",
@@ -269,7 +278,16 @@
         },
         "category": {
           "type": "string",
-          "enum": ["tpack-tech", "pedagogy-eval", "research-leadership"]
+          "enum": [
+            "teaching-excellence",
+            "digital-ai-educator",
+            "child-development-wellbeing",
+            "professional-growth",
+            "educational-leadership",
+            "tpack-tech",
+            "pedagogy-eval",
+            "research-leadership"
+          ]
         },
         "categoryLabel": {
           "type": "string",

@@ -45,10 +45,13 @@ interface SmartPdFrameworkSectionProps {
 type StatusFilter = 'all' | 'pending' | 'completed';
 
 const PILLAR_ICONS: Record<PdPillarId, React.ReactNode> = {
-  'pedagogy-science': <BookOpen className="w-4 h-4 text-[#15803D]" />,
-  'digital-ai-data': <Cpu className="w-4 h-4 text-[#15803D]" />,
-  'wellbeing-safeguarding': <HeartHandshake className="w-4 h-4 text-[#15803D]" />,
-  'leadership-research': <Compass className="w-4 h-4 text-[#15803D]" />
+  'teaching-excellence': <BookOpen className="w-4 h-4 text-[#15803D]" />,
+  'digital-ai-educator': <Cpu className="w-4 h-4 text-[#15803D]" />,
+  'child-development-wellbeing': (
+    <HeartHandshake className="w-4 h-4 text-[#15803D]" />
+  ),
+  'professional-growth': <Sparkles className="w-4 h-4 text-[#15803D]" />,
+  'educational-leadership': <Compass className="w-4 h-4 text-[#15803D]" />
 };
 
 const TIER_LABEL_MAP: Record<PdTierId, string> = {
@@ -194,10 +197,11 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
 
   const pillarTitleMap = useMemo(() => {
     const m: Record<PdPillarId, string> = {
-      'pedagogy-science': 'স্তম্ভ ০১',
-      'digital-ai-data': 'স্তম্ভ ০২',
-      'wellbeing-safeguarding': 'স্তম্ভ ০৩',
-      'leadership-research': 'স্তম্ভ ০৪'
+      'teaching-excellence': 'Academy 01',
+      'digital-ai-educator': 'Academy 02',
+      'child-development-wellbeing': 'Academy 03',
+      'professional-growth': 'Academy 04',
+      'educational-leadership': 'Academy 05'
     };
     return m;
   }, []);
@@ -215,14 +219,14 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#15803D]">
               <GraduationCap className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>
-                Smart Teacher Professional Development Framework · {toBengaliDigits(summary.totalModules)}টি মডিউল · {toBengaliDigits(4)} দক্ষতা স্তম্ভ
+                Smart Teacher Professional Development Framework · {toBengaliDigits(summary.totalModules)}টি মডিউল · {toBengaliDigits(5)} একাডেমি
               </span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#132219] tracking-tight">
-              স্মার্ট শিক্ষক পেশাগত উন্নয়ন ফ্রেমওয়ার্ক ({toBengaliDigits(summary.totalModules)}-মডিউল রোডম্যাপ)
+              ৫-একাডেমি স্মার্ট শিক্ষক পেশাগত উন্নয়ন রোডম্যাপ ({toBengaliDigits(summary.totalModules)} মডিউল)
             </h2>
             <p className="text-sm text-[#3F5247] leading-relaxed">
-              TPACK, ক্লাস ম্যানেজমেন্ট, ICT/AI, শিশু মনোবিজ্ঞান ও কারিকুলামসহ প্রকল্প ও সমস্যাভিত্তিক শিখন (PBL/PrBL), মূল্যায়ন, SEL, STEM/STEAM, লার্নিং অ্যানালিটিক্স, শিশু সুরক্ষা, নিউরোএডুকেশন এবং বিষয়ভিত্তিক আধুনিক শিক্ষণ কৌশলের সমন্বিত {toBengaliDigits(summary.totalCpdHours)} CPD ঘণ্টার পূর্ণাঙ্গ কাঠামো।
+              Teaching Excellence, Digital & AI Educator, Child Development & Wellbeing, Professional Growth এবং Educational Leadership—এই ৫টি একাডেমিতে বিন্যস্ত {toBengaliDigits(summary.totalCpdHours)} CPD ঘণ্টার পূর্ণাঙ্গ কাঠামো।
             </p>
           </div>
 
@@ -328,12 +332,12 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
           </div>
         </div>
 
-        {/* 4 Interactive Competency Pillars */}
+        {/* 5 Interactive Academies */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[#132219] flex items-center gap-2">
               <Layers className="w-4 h-4 text-[#15803D]" />
-              <span>ফ্রেমওয়ার্কের ৪টি মূল দক্ষতা স্তম্ভ (নির্বাচন করে ফিল্টার করুন)</span>
+              <span>ফ্রেমওয়ার্কের ৫টি একাডেমি (নির্বাচন করে ফিল্টার করুন)</span>
             </h3>
             {selectedPillar !== 'all' && (
               <button
@@ -341,14 +345,16 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
                 onClick={() => setSelectedPillar('all')}
                 className="text-xs font-semibold text-[#15803D] hover:underline cursor-pointer"
               >
-                সব ৪টি স্তম্ভ দেখুন
+                সব ৫টি একাডেমি দেখুন
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {pillarStats.map((pillar) => {
+          <div className="grid grid-cols-1 md:grid-cols-6 gap-3.5">
+            {pillarStats.map((pillar, idx) => {
               const isSelected = selectedPillar === pillar.id;
+              const colSpanClass =
+                idx < 3 ? 'md:col-span-2' : 'md:col-span-3';
               return (
                 <button
                   key={pillar.id}
@@ -359,7 +365,7 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
                     )
                   }
                   aria-pressed={isSelected}
-                  className={`text-left rounded-2xl p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                  className={`${colSpanClass} text-left rounded-2xl p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
                     isSelected
                       ? 'bg-white/95 ring-2 ring-[#15803D] shadow-md'
                       : 'glass-card-3d hover:bg-white/75'
@@ -375,6 +381,9 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
                       </span>
                     </div>
                     <div className="text-sm font-bold text-[#132219] leading-snug">
+                      {pillar.subtitleEn}
+                    </div>
+                    <div className="text-xs font-medium text-[#15803D]">
                       {pillar.titleBn}
                     </div>
                     <p className="text-xs text-[#3F5247] leading-relaxed line-clamp-2">
