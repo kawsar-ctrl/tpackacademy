@@ -1,13 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Award,
   Building2,
+  Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Crown,
   Download,
+  ExternalLink,
   Lock,
   Printer,
+  ShieldCheck,
   User
 } from 'lucide-react';
 import { Course, QuizResult } from '../types/lms';
@@ -27,6 +32,21 @@ interface CertificateStudioViewProps {
   onUpdateSchoolName: (schoolName: string) => void;
   onGoToQuiz: (courseId: string) => void;
   onOpenUpgradeModal?: () => void;
+  onPublishCertificate?: (cert: {
+    certificateId: string;
+    recipientName: string;
+    designation: string;
+    schoolName: string;
+    courseId: string;
+    courseTitle: string;
+    academyLabel: string;
+    cpdHoursLabel: string;
+    score: number;
+    total: number;
+    percentage: number;
+    issuedAtLabel: string;
+  }) => Promise<void>;
+  onVerifyCertificate?: (certId: string) => void;
 }
 
 export const CertificateStudioView: React.FC<CertificateStudioViewProps> = ({
@@ -42,9 +62,12 @@ export const CertificateStudioView: React.FC<CertificateStudioViewProps> = ({
   onUpdateDesignation,
   onUpdateSchoolName,
   onGoToQuiz,
-  onOpenUpgradeModal
+  onOpenUpgradeModal,
+  onPublishCertificate,
+  onVerifyCertificate
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [copiedVerifyLink, setCopiedVerifyLink] = useState(false);
   const course =
     courses.find((c) => c.id === selectedCourseId) ?? courses[0];
   const result = quizResults[course.id];
@@ -55,11 +78,54 @@ export const CertificateStudioView: React.FC<CertificateStudioViewProps> = ({
     .filter(Boolean)
     .join(' · ');
 
+  const verifyUrl =
+    isUnlocked && result && typeof window !== 'undefined'
+      ? `${window.location.origin}/?verifyCert=${encodeURIComponent(result.certificateId)}`
+      : '';
+
+  useEffect(() => {
+    if (!onPublishCertificate || !canGetCertificate || !isUnlocked || !result) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void onPublishCertificate({
+        certificateId: result.certificateId,
+        recipientName: displayName,
+        designation: designation.trim(),
+        schoolName: schoolName.trim(),
+        courseId: course.id,
+        courseTitle: course.title,
+        academyLabel: course.categoryLabel || 'TPACK Academy',
+        cpdHoursLabel: course.cpdHoursLabel,
+        score: result.score,
+        total: result.total,
+        percentage: result.percentage,
+        issuedAtLabel: result.completedAt
+      }).catch(() => {
+        // Silent background registry sync failure shouldn't break certificate preview
+      });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    onPublishCertificate,
+    canGetCertificate,
+    isUnlocked,
+    result,
+    displayName,
+    designation,
+    schoolName,
+    course.id,
+    course.title,
+    course.categoryLabel,
+    course.cpdHoursLabel
+  ]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !isUnlocked || !result) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    let cancelled = false;
 
     const w = canvas.width;
     const h = canvas.height;
@@ -225,22 +291,73 @@ export const CertificateStudioView: React.FC<CertificateStudioViewProps> = ({
     ctx.font = '600 13px "Outfit", sans-serif';
     ctx.fillText('TPACK CERTIFIED', w / 2, footerY + 12);
 
-    // Right: Instructor Signature
+    // Right: Instructor Signature + QR Verification Block
     ctx.textAlign = 'right';
     ctx.strokeStyle = '#132219';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(w - 430, footerY - 22);
-    ctx.lineTo(w - 140, footerY - 22);
+    ctx.moveTo(w - 580, footerY - 22);
+    ctx.lineTo(w - 295, footerY - 22);
     ctx.stroke();
 
     ctx.fillStyle = '#132219';
     ctx.font = '700 22px "Hind Siliguri", sans-serif';
-    ctx.fillText(course.instructor, w - 140, footerY + 12);
+    ctx.fillText(course.instructor, w - 295, footerY + 12);
     ctx.fillStyle = '#4A5D52';
     ctx.font = '400 18px "Hind Siliguri", sans-serif';
-    ctx.fillText(course.instructorRole, w - 140, footerY + 42);
+    ctx.fillText(course.instructorRole, w - 295, footerY + 42);
+
+    // Scannable QR Code Verification Box (bottom-right)
+    const qrTargetUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/?verifyCert=${encodeURIComponent(result.certificateId)}`
+        : `https://tpack.academy/?verifyCert=${encodeURIComponent(result.certificateId)}`;
+
+    void QRCode.toDataURL(qrTargetUrl, {
+      width: 156,
+      margin: 1,
+      color: { dark: '#132219', light: '#FFFFFF' }
+    })
+      .then((dataUrl) => {
+        if (cancelled) return;
+        const img = new Image();
+        img.onload = () => {
+          if (cancelled) return;
+          const qrX = w - 256;
+          const qrY = 815;
+          const qrSize = 136;
+
+          ctx.save();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.strokeStyle = '#15803D';
+          ctx.lineWidth = 2;
+          ctx.fillRect(qrX - 8, qrY - 8, qrSize + 16, qrSize + 44);
+          ctx.strokeRect(qrX - 8, qrY - 8, qrSize + 16, qrSize + 44);
+          ctx.drawImage(img, qrX, qrY, qrSize, qrSize);
+          ctx.fillStyle = '#14532D';
+          ctx.textAlign = 'center';
+          ctx.font = '600 14px "Hind Siliguri", sans-serif';
+          ctx.fillText('যাচাই করতে স্ক্যান করুন', qrX + qrSize / 2, qrY + qrSize + 24);
+          ctx.restore();
+        };
+        img.src = dataUrl;
+      })
+      .catch(() => {
+        // Fallback caption if QR generation fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [isUnlocked, result, displayName, displayAffil, course]);
+
+  const handleCopyVerifyUrl = () => {
+    if (!verifyUrl) return;
+    void navigator.clipboard.writeText(verifyUrl).then(() => {
+      setCopiedVerifyLink(true);
+      window.setTimeout(() => setCopiedVerifyLink(false), 2000);
+    });
+  };
 
   const handleDownloadPng = () => {
     const canvas = canvasRef.current;
@@ -427,7 +544,39 @@ export const CertificateStudioView: React.FC<CertificateStudioViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {onVerifyCertificate && (
+                <button
+                  type="button"
+                  onClick={() => onVerifyCertificate(result.certificateId)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#15803D] btn-3d-glass rounded-xl whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>অনলাইনে সনদ যাচাই</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {verifyUrl && (
+                <button
+                  type="button"
+                  onClick={handleCopyVerifyUrl}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#132219] btn-3d-glass rounded-xl whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer"
+                >
+                  {copiedVerifyLink ? (
+                    <>
+                      <Check className="w-4 h-4 text-[#15803D]" />
+                      <span>লিংক কপি হয়েছে</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-4 h-4 text-[#15803D]" />
+                      <span>যাচাই লিংক কপি</span>
+                    </>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handlePrint}

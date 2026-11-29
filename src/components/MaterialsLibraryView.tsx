@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -7,6 +7,8 @@ import {
   ExternalLink,
   FileText,
   Film,
+  HardDriveDownload,
+  Loader2,
   Lock,
   Search,
   Video
@@ -148,6 +150,73 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
   );
   const [uploadedVideoObjectUrl, setUploadedVideoObjectUrl] =
     useState<string>('');
+  const [videoSeekWarning, setVideoSeekWarning] = useState<string | null>(null);
+  const maxVideoTimeRef = useRef<Record<string, number>>({});
+  const [offlineCaching, setOfflineCaching] = useState(false);
+  const [offlinePackStatus, setOfflinePackStatus] = useState<string | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('tpack-offline-pack-meta-v1');
+      if (!saved) return null;
+      const parsed = JSON.parse(saved) as { count?: number; savedAt?: string };
+      if (parsed.count) {
+        return `অফলাইন প্যাক সংরক্ষিত (${toBengaliDigits(parsed.count)}টি উপকরণ)`;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  const handleSaveOfflineStudyPack = async () => {
+    setOfflineCaching(true);
+    try {
+      const packSnapshot = allMaterials.map((m) => ({
+        id: m.id,
+        courseId: m.courseId,
+        title: m.title,
+        summary: m.summary,
+        keyPoints: m.keyPoints,
+        actionChecklist: m.actionChecklist
+      }));
+      window.localStorage.setItem(
+        'tpack-offline-study-pack-v1',
+        JSON.stringify(packSnapshot)
+      );
+      window.localStorage.setItem(
+        'tpack-offline-pack-meta-v1',
+        JSON.stringify({
+          count: packSnapshot.length,
+          savedAt: new Date().toISOString()
+        })
+      );
+
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        const cache = await window.caches.open('tpack-offline-pack-v1');
+        const coverUrls = Array.from(
+          new Set(courses.map((c) => c.imagePath).filter(Boolean))
+        );
+        await Promise.all(
+          coverUrls.map(async (url) => {
+            try {
+              const req = new Request(url, { mode: 'no-cors' });
+              const res = await fetch(req);
+              if (res) {
+                await cache.put(req, res);
+              }
+            } catch {
+              // Ignore individual asset fetch failures offline
+            }
+          })
+        );
+      }
+
+      setOfflinePackStatus(
+        `অফলাইন প্যাক সংরক্ষিত (${toBengaliDigits(packSnapshot.length)}টি উপকরণ)`
+      );
+    } finally {
+      setOfflineCaching(false);
+    }
+  };
 
   const allMaterials: UnifiedMaterialEntry[] = useMemo(() => {
     const lessonEntries: UnifiedMaterialEntry[] = courses.flatMap((course) =>
@@ -246,6 +315,36 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
     };
   }, [activeEntry?.id, activeEntry?.videoSourceType, canPlayVideos]);
 
+  useEffect(() => {
+    setVideoSeekWarning(null);
+  }, [activeEntry?.id]);
+
+  const handleDirectVideoTimeUpdate = (
+    entryId: string,
+    video: HTMLVideoElement
+  ) => {
+    if (video.seeking) return;
+    const prevMax = maxVideoTimeRef.current[entryId] ?? 0;
+    if (video.currentTime <= prevMax + 1.5) {
+      maxVideoTimeRef.current[entryId] = Math.max(prevMax, video.currentTime);
+    }
+  };
+
+  const handleDirectVideoSeeking = (
+    entryId: string,
+    video: HTMLVideoElement
+  ) => {
+    const prevMax = maxVideoTimeRef.current[entryId] ?? 0;
+    if (video.currentTime > prevMax + 1) {
+      video.currentTime = prevMax;
+      setVideoSeekWarning(
+        'ভিডিও সামনে টেনে দেখা যাবে না — সম্পূর্ণ ভিডিও ধারাবাহিকভাবে দেখুন।'
+      );
+    } else {
+      setVideoSeekWarning(null);
+    }
+  };
+
   const readCount = allMaterials.filter((e) =>
     readMaterialIds.includes(e.id)
   ).length;
@@ -269,8 +368,26 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
           </p>
         </div>
 
-        <div className="glass-well rounded-xl px-4 py-2 text-sm font-mono tabular-nums text-[#15803D] font-semibold shrink-0">
-          পঠিত উপকরণ: {toBengaliDigits(readCount)} / {toBengaliDigits(allMaterials.length)}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            disabled={offlineCaching}
+            onClick={handleSaveOfflineStudyPack}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold btn-3d-glass text-[#132219] rounded-xl cursor-pointer disabled:opacity-60"
+          >
+            {offlineCaching ? (
+              <Loader2 className="w-4 h-4 animate-spin text-[#15803D]" />
+            ) : (
+              <HardDriveDownload className="w-4 h-4 text-[#15803D]" />
+            )}
+            <span>
+              {offlinePackStatus || 'অফলাইন অধ্যয়ন প্যাক সংরক্ষণ'}
+            </span>
+          </button>
+
+          <div className="glass-well rounded-xl px-4 py-2 text-sm font-mono tabular-nums text-[#15803D] font-semibold shrink-0">
+            পঠিত উপকরণ: {toBengaliDigits(readCount)} / {toBengaliDigits(allMaterials.length)}
+          </div>
         </div>
       </div>
 
@@ -430,11 +547,17 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
                           : `আপলোডকৃত ভিডিও: ${activeEntry.videoFileName || 'video.mp4'}`}
                       </span>
                     </span>
-                    {activeEntry.videoFileSizeLabel && (
-                      <span className="font-mono text-[#3F5247]">
-                        {activeEntry.videoFileSizeLabel}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3F5247]">
+                        <Lock className="w-3 h-3 text-[#B45309]" />
+                        <span>টেনে সামনে নেওয়া বন্ধ</span>
                       </span>
-                    )}
+                      {activeEntry.videoFileSizeLabel && (
+                        <span className="font-mono text-[#3F5247]">
+                          {activeEntry.videoFileSizeLabel}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {!canPlayVideos ? (
@@ -468,6 +591,18 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
                             <video
                               src={parsed.embedOrSrcUrl}
                               controls
+                              onTimeUpdate={(e) =>
+                                handleDirectVideoTimeUpdate(
+                                  activeEntry.id,
+                                  e.currentTarget
+                                )
+                              }
+                              onSeeking={(e) =>
+                                handleDirectVideoSeeking(
+                                  activeEntry.id,
+                                  e.currentTarget
+                                )
+                              }
                               className="w-full h-full object-contain"
                             />
                           ) : (
@@ -487,12 +622,33 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
                       <video
                         src={uploadedVideoObjectUrl}
                         controls
+                        onTimeUpdate={(e) =>
+                          handleDirectVideoTimeUpdate(
+                            activeEntry.id,
+                            e.currentTarget
+                          )
+                        }
+                        onSeeking={(e) =>
+                          handleDirectVideoSeeking(
+                            activeEntry.id,
+                            e.currentTarget
+                          )
+                        }
                         className="w-full h-full object-contain"
                       />
                     </div>
                   ) : (
                     <div className="p-5 rounded-xl bg-white/70 text-xs text-[#3F5247] text-center">
                       এই ডিভাইসের লোকাল ভিডিও ফাইলটি পাওয়া যায়নি (অন্য ব্রাউজারে আপলোড করা হয়ে থাকলে অ্যাডমিন থেকে পুনরায় আপলোড বা ভিডিও লিংক যুক্ত করুন)।
+                    </div>
+                  )}
+
+                  {videoSeekWarning && (
+                    <div
+                      role="status"
+                      className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-medium text-amber-900"
+                    >
+                      {videoSeekWarning}
                     </div>
                   )}
                 </div>

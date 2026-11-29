@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  FileCheck2,
   FileText,
   FileUp,
   Film,
@@ -26,8 +27,11 @@ import {
 import {
   AccessControlConfig,
   AdminRoleRecord,
+  AssignmentSubmissionRecord,
   Course,
   CustomCourseRecord,
+  InstitutionRecord,
+  InstitutionSeatPlan,
   PaymentRequestRecord,
   UploadedMaterialItem,
   UserAccessRecord
@@ -41,6 +45,7 @@ import {
 } from '../utils/videoStorage';
 import { ModuleManageEditorTab } from './ModuleManageEditorTab';
 import { SuperAdminControlTab } from './SuperAdminControlTab';
+import { AssignmentReviewTab } from './AssignmentReviewTab';
 
 interface AdminPanelViewProps {
   authUser: User | null;
@@ -56,6 +61,8 @@ interface AdminPanelViewProps {
   userAccessList: UserAccessRecord[];
   paymentRequests: PaymentRequestRecord[];
   adminRoles: AdminRoleRecord[];
+  assignmentSubmissions?: AssignmentSubmissionRecord[];
+  institutions?: InstitutionRecord[];
   onSaveModule: (course: CustomCourseRecord, isBuiltIn: boolean) => Promise<void>;
   onRevertBuiltInOverride: (courseId: string) => Promise<void>;
   onDeleteCourse: (courseId: string) => Promise<void>;
@@ -92,12 +99,28 @@ interface AdminPanelViewProps {
     userRec: UserAccessRecord,
     shouldBeManager: boolean
   ) => Promise<void>;
+  onReviewAssignment?: (params: {
+    submissionId: string;
+    status: 'approved' | 'needs_revision';
+    mentorScore: number;
+    mentorFeedback: string;
+  }) => Promise<void>;
+  onUpdateInstitutionPlan?: (
+    inst: InstitutionRecord,
+    seatPlan: InstitutionSeatPlan,
+    maxSeats: number
+  ) => Promise<void>;
   onOpenLogin: () => void;
   onOpenCourseInClassroom: (courseId: string) => void;
   onOpenMaterialsLibrary: () => void;
 }
 
-type AdminSubTab = 'organizer' | 'materials' | 'super-control' | 'overview';
+type AdminSubTab =
+  | 'organizer'
+  | 'materials'
+  | 'assignments'
+  | 'super-control'
+  | 'overview';
 
 const FORMAT_OPTIONS = [
   'লেসন প্ল্যান',
@@ -165,6 +188,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   userAccessList,
   paymentRequests,
   adminRoles,
+  assignmentSubmissions = [],
+  institutions = [],
   onSaveModule,
   onRevertBuiltInOverride,
   onDeleteCourse,
@@ -178,6 +203,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onUpdateUserAccess,
   onReviewPaymentRequest,
   onToggleModuleManagerRole,
+  onReviewAssignment,
+  onUpdateInstitutionPlan,
   onOpenLogin,
   onOpenCourseInClassroom,
   onOpenMaterialsLibrary
@@ -630,6 +657,24 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <FileUp className="w-3.5 h-3.5 text-[#15803D]" />
           <span>প্রশিক্ষণ উপকরণ ও ভিডিও আপলোড</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('assignments')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            subTab === 'assignments'
+              ? 'btn-3d-glass text-[#132219] font-semibold'
+              : 'text-[#3F5247] hover:text-[#132219]'
+          }`}
+        >
+          <FileCheck2 className="w-3.5 h-3.5 text-[#15803D]" />
+          <span>
+            অ্যাসাইনমেন্ট রিভিউ (
+            {toBengaliDigits(
+              assignmentSubmissions.filter((s) => s.status === 'submitted').length
+            )}
+            )
+          </span>
+        </button>
         {isSuperAdmin && (
           <button
             type="button"
@@ -677,6 +722,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         />
       )}
 
+      {/* TAB: MENTOR ASSIGNMENT REVIEW */}
+      {subTab === 'assignments' && authUser && onReviewAssignment && (
+        <AssignmentReviewTab
+          submissions={assignmentSubmissions}
+          reviewerUid={authUser.uid}
+          reviewerName={authUser.displayName ?? 'মডিউল মেন্টর'}
+          onReviewSubmission={onReviewAssignment}
+        />
+      )}
+
       {/* TAB 3: SUPER ADMIN CONTROL PANEL */}
       {subTab === 'super-control' && isSuperAdmin && authUser && (
         <SuperAdminControlTab
@@ -685,10 +740,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           userAccessList={userAccessList}
           paymentRequests={paymentRequests}
           adminRoles={adminRoles}
+          institutions={institutions}
           onSaveAccessControl={onSaveAccessControl}
           onUpdateUserAccess={onUpdateUserAccess}
           onReviewPaymentRequest={onReviewPaymentRequest}
           onToggleModuleManagerRole={onToggleModuleManagerRole}
+          onUpdateInstitutionPlan={onUpdateInstitutionPlan}
         />
       )}
 

@@ -9,6 +9,7 @@ import {
 import {
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
   serverTimestamp,
@@ -20,14 +21,20 @@ import firebaseConfig from '../firebase-applet-config.json';
 import {
   AccessControlConfig,
   AdminRoleRecord,
+  AssignmentReviewStatus,
+  CertificationPathwayProgress,
   CustomCourseRecord,
+  InstitutionSeatPlan,
   LearnerProgress,
   ModuleLayoutConfig,
   PaymentMethodType,
   PaymentRequestRecord,
+  PracticalAssignmentSubmission,
   UploadedMaterialItem,
   UserAccessRecord,
-  UserPlanTier
+  UserPlanTier,
+  VerifiedCertificateRecord,
+  VideoCheckpointMap
 } from './types/lms';
 import { sanitizeSafeMediaUrl } from './utils/accessHelpers';
 import {
@@ -137,6 +144,97 @@ function clampRecord<T>(
   return Object.fromEntries(entries);
 }
 
+function sanitizePathwayProgressForCloud(
+  raw?: CertificationPathwayProgress
+): CertificationPathwayProgress {
+  const preAssessments: CertificationPathwayProgress['preAssessments'] = {};
+  const interactiveResults: CertificationPathwayProgress['interactiveResults'] = {};
+  const assignments: CertificationPathwayProgress['assignments'] = {};
+
+  if (raw?.preAssessments && typeof raw.preAssessments === 'object') {
+    Object.entries(raw.preAssessments)
+      .slice(0, 60)
+      .forEach(([k, v]) => {
+        if (v && typeof v === 'object') {
+          preAssessments[k] = {
+            courseId: clampString(v.courseId || k, 120),
+            score: Number(v.score) || 0,
+            total: Number(v.total) || 5,
+            percentage: Number(v.percentage) || 0,
+            readinessLabel: clampString(v.readinessLabel || '', 160),
+            completedAt: clampString(v.completedAt || '', 60)
+          };
+        }
+      });
+  }
+
+  if (raw?.interactiveResults && typeof raw.interactiveResults === 'object') {
+    Object.entries(raw.interactiveResults)
+      .slice(0, 60)
+      .forEach(([k, v]) => {
+        if (v && typeof v === 'object') {
+          interactiveResults[k] = {
+            courseId: clampString(v.courseId || k, 120),
+            quizChecked: Boolean(v.quizChecked),
+            dragDropSolved: Boolean(v.dragDropSolved),
+            scenarioSolved: Boolean(v.scenarioSolved),
+            matchingSolved: Boolean(v.matchingSolved),
+            mythFactSolved: Boolean(v.mythFactSolved),
+            fillBlankSolved: Boolean(v.fillBlankSolved),
+            flashcardsSolved: Boolean(v.flashcardsSolved),
+            sortingSolved: Boolean(v.sortingSolved),
+            ...(v.completedAt ? { completedAt: clampString(v.completedAt, 60) } : {})
+          };
+        }
+      });
+  }
+
+  if (raw?.assignments && typeof raw.assignments === 'object') {
+    Object.entries(raw.assignments)
+      .slice(0, 60)
+      .forEach(([k, v]) => {
+        if (v && typeof v === 'object') {
+          assignments[k] = {
+            courseId: clampString(v.courseId || k, 120),
+            artifactType: v.artifactType || 'lesson-plan',
+            title: clampString(v.title || '', 200),
+            gradeAndDuration: clampString(v.gradeAndDuration || '', 120),
+            learningObjective: clampString(v.learningObjective || '', 1500),
+            activitiesAndMaterials: clampString(v.activitiesAndMaterials || '', 6000),
+            assessmentMethod: clampString(v.assessmentMethod || '', 600),
+            ...(v.attachmentName
+              ? { attachmentName: clampString(v.attachmentName, 180) }
+              : {}),
+            submittedAt: clampString(v.submittedAt || '', 80)
+          };
+        }
+      });
+  }
+
+  return { preAssessments, interactiveResults, assignments };
+}
+
+function sanitizeVideoCheckpointsForCloud(
+  raw?: VideoCheckpointMap
+): VideoCheckpointMap {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: VideoCheckpointMap = {};
+  Object.entries(raw)
+    .slice(0, 180)
+    .forEach(([lessonId, state]) => {
+      if (state && typeof state === 'object') {
+        result[clampString(lessonId, 120)] = {
+          maxWatchedSec: Math.max(0, Math.round(Number(state.maxWatchedSec) || 0)),
+          answeredIds: clampStringList(
+            Array.isArray(state.answeredIds) ? state.answeredIds : [],
+            12
+          )
+        };
+      }
+    });
+  return result;
+}
+
 export async function createInitialUserAndProgress(
   user: User,
   localProgress: LearnerProgress
@@ -166,7 +264,7 @@ export async function createInitialUserAndProgress(
     profilePayload.photoUrl = photoUrl;
   }
 
-  const progressPayload = {
+  const progressPayload: Record<string, unknown> = {
     userId: user.uid,
     completedLessonIds: clampStringList(localProgress.completedLessonIds, 200),
     readMaterialIds: clampStringList(localProgress.readMaterialIds, 200),
@@ -183,6 +281,9 @@ export async function createInitialUserAndProgress(
       localProgress.helpfulDiscussionIds ?? [],
       200
     ),
+    pathwayProgress: sanitizePathwayProgressForCloud(localProgress.pathwayProgress),
+    videoCheckpoints: sanitizeVideoCheckpointsForCloud(localProgress.videoCheckpoints),
+    institutionId: clampString(localProgress.institutionId ?? '', 128),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
@@ -223,6 +324,9 @@ export async function createInitialProgressDoc(
       localProgress.helpfulDiscussionIds ?? [],
       200
     ),
+    pathwayProgress: sanitizePathwayProgressForCloud(localProgress.pathwayProgress),
+    videoCheckpoints: sanitizeVideoCheckpointsForCloud(localProgress.videoCheckpoints),
+    institutionId: clampString(localProgress.institutionId ?? '', 128),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
@@ -283,6 +387,9 @@ export async function updateCloudLearnerProgress(
         progress.helpfulDiscussionIds ?? [],
         200
       ),
+      pathwayProgress: sanitizePathwayProgressForCloud(progress.pathwayProgress),
+      videoCheckpoints: sanitizeVideoCheckpointsForCloud(progress.videoCheckpoints),
+      institutionId: clampString(progress.institutionId ?? '', 128),
       updatedAt: serverTimestamp()
     });
   } catch (error) {
@@ -606,6 +713,9 @@ export async function submitPaymentRequest(
     transactionId: string;
     amountBdt: number;
     note: string;
+    gatewayProvider?: string;
+    gatewayReference?: string;
+    gatewaySignature?: string;
   }
 ): Promise<void> {
   const reqId = sanitizeId(
@@ -615,26 +725,38 @@ export async function submitPaymentRequest(
   const path = `paymentRequests/${reqId}`;
   const email = (user.email ?? '').trim().slice(0, 254);
 
+  const docData: Record<string, unknown> = {
+    id: reqId,
+    userId: user.uid,
+    userEmail: email,
+    userName:
+      clampString(payload.userName, 120) ||
+      clampString(user.displayName ?? '', 120) ||
+      'সম্মানিত শিক্ষক',
+    method: payload.method,
+    senderPhone: clampString(payload.senderPhone, 30),
+    transactionId: clampString(payload.transactionId, 80),
+    amountBdt: Math.max(1, Math.min(100000, Math.round(payload.amountBdt))),
+    note: clampString(payload.note, 400),
+    status: 'pending',
+    reviewedByUid: '',
+    reviewNote: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+
+  if (payload.gatewayProvider) {
+    docData.gatewayProvider = clampString(payload.gatewayProvider, 60);
+  }
+  if (payload.gatewayReference) {
+    docData.gatewayReference = clampString(payload.gatewayReference, 120);
+  }
+  if (payload.gatewaySignature) {
+    docData.gatewaySignature = clampString(payload.gatewaySignature, 200);
+  }
+
   try {
-    await setDoc(doc(db, 'paymentRequests', reqId), {
-      id: reqId,
-      userId: user.uid,
-      userEmail: email,
-      userName:
-        clampString(payload.userName, 120) ||
-        clampString(user.displayName ?? '', 120) ||
-        'সম্মানিত শিক্ষক',
-      method: payload.method,
-      senderPhone: clampString(payload.senderPhone, 30),
-      transactionId: clampString(payload.transactionId, 80),
-      amountBdt: Math.max(1, Math.min(100000, Math.round(payload.amountBdt))),
-      note: clampString(payload.note, 400),
-      status: 'pending',
-      reviewedByUid: '',
-      reviewNote: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
+    await setDoc(doc(db, 'paymentRequests', reqId), docData);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -733,5 +855,453 @@ export async function revokeModuleManagerRole(targetUid: string): Promise<void> 
     await deleteDoc(doc(db, 'admins', safeUid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function publishVerifiedCertificate(
+  uid: string,
+  cert: {
+    certificateId: string;
+    recipientName: string;
+    designation: string;
+    schoolName: string;
+    courseId: string;
+    courseTitle: string;
+    academyLabel: string;
+    cpdHoursLabel: string;
+    score: number;
+    total: number;
+    percentage: number;
+    issuedAtLabel: string;
+  }
+): Promise<void> {
+  const certId = sanitizeId(cert.certificateId, 'cert');
+  const path = `verifiedCertificates/${certId}`;
+  const ref = doc(db, 'verifiedCertificates', certId);
+  const mutableFields = {
+    recipientName: clampString(cert.recipientName, 120) || 'সম্মানিত শিক্ষক',
+    designation: clampString(cert.designation, 120),
+    schoolName: clampString(cert.schoolName, 160),
+    courseTitle: clampString(cert.courseTitle, 160) || 'TPACK Academy কোর্স',
+    academyLabel: clampString(cert.academyLabel, 120),
+    cpdHoursLabel: clampString(cert.cpdHoursLabel, 60),
+    score: Math.max(0, Math.min(100, Math.round(cert.score))),
+    total: Math.max(1, Math.min(100, Math.round(cert.total))),
+    percentage: Math.max(0, Math.min(100, Math.round(cert.percentage))),
+    issuedAtLabel: clampString(cert.issuedAtLabel, 80),
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      if (existingData?.userId === uid) {
+        await updateDoc(ref, mutableFields);
+      }
+      return;
+    }
+
+    await setDoc(ref, {
+      certificateId: certId,
+      userId: uid,
+      courseId: sanitizeId(cert.courseId, 'course'),
+      ...mutableFields,
+      createdAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchVerifiedCertificate(
+  certificateId: string
+): Promise<Omit<VerifiedCertificateRecord, 'userId'> | null> {
+  const cleaned = certificateId.trim().replace(/[^a-zA-Z0-9_\-]/g, '');
+  if (!cleaned) return null;
+  const path = `verifiedCertificates/${cleaned}`;
+  try {
+    const snap = await getDoc(doc(db, 'verifiedCertificates', cleaned));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return {
+      certificateId:
+        typeof data.certificateId === 'string' ? data.certificateId : cleaned,
+      recipientName:
+        typeof data.recipientName === 'string'
+          ? data.recipientName
+          : 'সম্মানিত শিক্ষক',
+      designation:
+        typeof data.designation === 'string' ? data.designation : '',
+      schoolName: typeof data.schoolName === 'string' ? data.schoolName : '',
+      courseId: typeof data.courseId === 'string' ? data.courseId : '',
+      courseTitle:
+        typeof data.courseTitle === 'string' ? data.courseTitle : '',
+      academyLabel:
+        typeof data.academyLabel === 'string' ? data.academyLabel : '',
+      cpdHoursLabel:
+        typeof data.cpdHoursLabel === 'string' ? data.cpdHoursLabel : '',
+      score: typeof data.score === 'number' ? data.score : 0,
+      total: typeof data.total === 'number' ? data.total : 1,
+      percentage: typeof data.percentage === 'number' ? data.percentage : 0,
+      issuedAtLabel:
+        typeof data.issuedAtLabel === 'string' ? data.issuedAtLabel : '',
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now()
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function submitCloudAssignment(
+  user: User,
+  payload: {
+    submission: PracticalAssignmentSubmission;
+    courseTitle: string;
+    userName: string;
+    schoolName: string;
+  }
+): Promise<string> {
+  const safeCourseId = sanitizeId(payload.submission.courseId, 'course');
+  const submissionId = sanitizeId(`${user.uid}_${safeCourseId}`, 'assign');
+  const path = `assignmentSubmissions/${submissionId}`;
+  const ref = doc(db, 'assignmentSubmissions', submissionId);
+  const email = (user.email ?? '').trim().slice(0, 254);
+
+  const mutableFields = {
+    userName:
+      clampString(payload.userName, 120) ||
+      clampString(user.displayName ?? '', 120) ||
+      'সম্মানিত শিক্ষক',
+    schoolName: clampString(payload.schoolName, 160),
+    courseTitle: clampString(payload.courseTitle, 160) || 'TPACK কোর্স',
+    artifactType: payload.submission.artifactType,
+    title: clampString(payload.submission.title, 200) || 'শ্রেণিকক্ষ অ্যাসাইনমেন্ট',
+    gradeAndDuration: clampString(payload.submission.gradeAndDuration, 120),
+    learningObjective: clampString(payload.submission.learningObjective, 1500),
+    activitiesAndMaterials: clampString(
+      payload.submission.activitiesAndMaterials,
+      6000
+    ),
+    assessmentMethod: clampString(payload.submission.assessmentMethod, 600),
+    attachmentName: clampString(payload.submission.attachmentName ?? '', 180),
+    submittedAt: clampString(payload.submission.submittedAt, 80),
+    status: 'submitted' as AssignmentReviewStatus,
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, mutableFields);
+    } else {
+      await setDoc(ref, {
+        id: submissionId,
+        userId: user.uid,
+        userEmail: email,
+        courseId: safeCourseId,
+        ...mutableFields,
+        mentorScore: 0,
+        mentorFeedback: '',
+        reviewedByUid: '',
+        reviewedByName: '',
+        reviewedAt: '',
+        createdAt: serverTimestamp()
+      });
+    }
+    return submissionId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function reviewCloudAssignment(params: {
+  submissionId: string;
+  reviewerUid: string;
+  reviewerName: string;
+  status: 'approved' | 'needs_revision';
+  mentorScore: number;
+  mentorFeedback: string;
+}): Promise<void> {
+  const safeId = sanitizeId(params.submissionId, 'assign');
+  const path = `assignmentSubmissions/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'assignmentSubmissions', safeId), {
+      status: params.status,
+      mentorScore: Math.max(0, Math.min(100, Math.round(params.mentorScore))),
+      mentorFeedback: clampString(params.mentorFeedback, 1500),
+      reviewedByUid: params.reviewerUid,
+      reviewedByName: clampString(params.reviewerName, 120) || 'মডিউল মেন্টর',
+      reviewedAt: new Date().toLocaleDateString('bn-BD', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      }),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+function generateInstitutionJoinCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return `TPACK-${suffix}`;
+}
+
+export async function createInstitutionWorkspace(
+  headUser: User,
+  payload: {
+    name: string;
+    eiinOrCode: string;
+    district: string;
+    headTeacherName: string;
+    designation: string;
+    memberMetrics: {
+      completedLessonsCount: number;
+      totalStudyMinutes: number;
+      passedQuizzesCount: number;
+      avgQuizPercentage: number;
+      certificatesCount: number;
+    };
+  }
+): Promise<{ institutionId: string; joinCode: string }> {
+  const institutionId = sanitizeId(
+    `inst-${headUser.uid.slice(0, 6)}-${Date.now().toString(36)}`,
+    'inst'
+  );
+  const joinCode = generateInstitutionJoinCode();
+  const headName =
+    clampString(payload.headTeacherName, 120) ||
+    clampString(headUser.displayName ?? '', 120) ||
+    'প্রধান শিক্ষক';
+  const instName = clampString(payload.name, 160);
+  const district = clampString(payload.district, 80);
+  const email = clampString(headUser.email ?? '', 254);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'institutions', institutionId), {
+      id: institutionId,
+      name: instName,
+      eiinOrCode: clampString(payload.eiinOrCode, 40),
+      district,
+      joinCode,
+      headTeacherUid: headUser.uid,
+      headTeacherName: headName,
+      headTeacherEmail: email,
+      seatPlan: 'standard',
+      maxSeats: 30,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    batch.set(doc(db, 'institutionJoinCodes', joinCode), {
+      joinCode,
+      institutionId,
+      institutionName: instName,
+      district,
+      seatPlan: 'standard',
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    batch.set(doc(db, 'institutions', institutionId, 'members', headUser.uid), {
+      uid: headUser.uid,
+      institutionId,
+      displayName: headName,
+      designation: clampString(payload.designation, 120) || 'প্রধান শিক্ষক',
+      role: 'head_teacher',
+      seatStatus: 'active',
+      completedLessonsCount: Math.max(0, payload.memberMetrics.completedLessonsCount),
+      totalStudyMinutes: Math.max(0, payload.memberMetrics.totalStudyMinutes),
+      passedQuizzesCount: Math.max(0, payload.memberMetrics.passedQuizzesCount),
+      avgQuizPercentage: Math.max(
+        0,
+        Math.min(100, payload.memberMetrics.avgQuizPercentage)
+      ),
+      certificatesCount: Math.max(0, payload.memberMetrics.certificatesCount),
+      lastActiveAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    await batch.commit();
+    return { institutionId, joinCode };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `institutions/${institutionId}`
+    );
+  }
+}
+
+export async function joinInstitutionByCode(
+  user: User,
+  rawJoinCode: string,
+  profile: {
+    displayName: string;
+    designation: string;
+    completedLessonsCount: number;
+    totalStudyMinutes: number;
+    passedQuizzesCount: number;
+    avgQuizPercentage: number;
+    certificatesCount: number;
+  }
+): Promise<{ institutionId: string; institutionName: string } | null> {
+  const code = rawJoinCode
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_\-]/g, '')
+    .slice(0, 20);
+  if (!code) return null;
+
+  try {
+    const codeSnap = await getDoc(doc(db, 'institutionJoinCodes', code));
+    if (!codeSnap.exists()) return null;
+    const codeData = codeSnap.data() as Record<string, unknown>;
+    if (codeData.active === false) return null;
+
+    const institutionId =
+      typeof codeData.institutionId === 'string' ? codeData.institutionId : '';
+    const institutionName =
+      typeof codeData.institutionName === 'string'
+        ? codeData.institutionName
+        : 'বিদ্যালয়';
+    if (!institutionId) return null;
+
+    const memberRef = doc(db, 'institutions', institutionId, 'members', user.uid);
+    const existingMember = await getDoc(memberRef);
+
+    if (existingMember.exists()) {
+      await updateDoc(memberRef, {
+        displayName:
+          clampString(profile.displayName, 120) ||
+          clampString(user.displayName ?? '', 120) ||
+          'শিক্ষক',
+        designation: clampString(profile.designation, 120),
+        completedLessonsCount: Math.max(0, profile.completedLessonsCount),
+        totalStudyMinutes: Math.max(0, profile.totalStudyMinutes),
+        passedQuizzesCount: Math.max(0, profile.passedQuizzesCount),
+        avgQuizPercentage: Math.max(0, Math.min(100, profile.avgQuizPercentage)),
+        certificatesCount: Math.max(0, profile.certificatesCount),
+        lastActiveAtMs: Date.now(),
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(memberRef, {
+        uid: user.uid,
+        institutionId,
+        displayName:
+          clampString(profile.displayName, 120) ||
+          clampString(user.displayName ?? '', 120) ||
+          'শিক্ষক',
+        designation: clampString(profile.designation, 120),
+        role: 'teacher',
+        seatStatus: 'active',
+        completedLessonsCount: Math.max(0, profile.completedLessonsCount),
+        totalStudyMinutes: Math.max(0, profile.totalStudyMinutes),
+        passedQuizzesCount: Math.max(0, profile.passedQuizzesCount),
+        avgQuizPercentage: Math.max(0, Math.min(100, profile.avgQuizPercentage)),
+        certificatesCount: Math.max(0, profile.certificatesCount),
+        lastActiveAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    return { institutionId, institutionName };
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `institutionJoinCodes/${code}`
+    );
+  }
+}
+
+export async function updateInstitutionMemberMetrics(
+  institutionId: string,
+  uid: string,
+  metrics: {
+    displayName: string;
+    designation: string;
+    completedLessonsCount: number;
+    totalStudyMinutes: number;
+    passedQuizzesCount: number;
+    avgQuizPercentage: number;
+    certificatesCount: number;
+  }
+): Promise<void> {
+  const safeInstId = sanitizeId(institutionId, 'inst');
+  const safeUid = sanitizeId(uid, 'user');
+  const path = `institutions/${safeInstId}/members/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'institutions', safeInstId, 'members', safeUid), {
+      displayName: clampString(metrics.displayName, 120) || 'শিক্ষক',
+      designation: clampString(metrics.designation, 120),
+      completedLessonsCount: Math.max(0, Math.min(2000, metrics.completedLessonsCount)),
+      totalStudyMinutes: Math.max(0, Math.min(500000, metrics.totalStudyMinutes)),
+      passedQuizzesCount: Math.max(0, Math.min(500, metrics.passedQuizzesCount)),
+      avgQuizPercentage: Math.max(0, Math.min(100, metrics.avgQuizPercentage)),
+      certificatesCount: Math.max(0, Math.min(500, metrics.certificatesCount)),
+      lastActiveAtMs: Date.now(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function headTeacherToggleMemberSeat(
+  institutionId: string,
+  memberUid: string,
+  role: 'head_teacher' | 'teacher',
+  seatStatus: 'active' | 'revoked'
+): Promise<void> {
+  const safeInstId = sanitizeId(institutionId, 'inst');
+  const safeUid = sanitizeId(memberUid, 'user');
+  const path = `institutions/${safeInstId}/members/${safeUid}`;
+  try {
+    await updateDoc(doc(db, 'institutions', safeInstId, 'members', safeUid), {
+      role,
+      seatStatus,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function superAdminUpdateInstitutionPlan(
+  institutionId: string,
+  joinCode: string,
+  seatPlan: InstitutionSeatPlan,
+  maxSeats: number
+): Promise<void> {
+  const safeInstId = sanitizeId(institutionId, 'inst');
+  const safeCode = sanitizeId(joinCode, 'TPACK');
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'institutions', safeInstId), {
+      seatPlan,
+      maxSeats: Math.max(1, Math.min(500, Math.round(maxSeats))),
+      updatedAt: serverTimestamp()
+    });
+    batch.update(doc(db, 'institutionJoinCodes', safeCode), {
+      seatPlan,
+      updatedAt: serverTimestamp()
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `institutions/${safeInstId}`
+    );
   }
 }

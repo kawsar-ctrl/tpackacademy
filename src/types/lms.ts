@@ -15,6 +15,8 @@ export type NavTab =
   | 'calendar'
   | 'achievements'
   | 'certificate'
+  | 'institution'
+  | 'verify-cert'
   | 'admin';
 
 export interface VideoChapter {
@@ -107,6 +109,64 @@ export interface ModuleLayoutConfig {
   hiddenCourseIds: string[];
 }
 
+export interface CourseDetailedSpec {
+  targetAudience: string;
+  prerequisites: string;
+  studyMode: string;
+  learningOutcomes: string[];
+  coreFrameworks: string[];
+  practicalDeliverables: string[];
+  classroomCaseStudy: {
+    title: string;
+    scenario: string;
+    solutionImpact: string;
+  };
+  weeklyRoadmap: {
+    phase: string;
+    duration: string;
+    focus: string;
+    deliverable: string;
+  }[];
+  assessmentBreakdown: {
+    component: string;
+    weight: string;
+    criteria: string;
+  }[];
+  referenceResources: {
+    title: string;
+    kind: string;
+  }[];
+}
+
+export type ExplainerSceneKind =
+  | 'hook-intro'
+  | 'concept-diagram'
+  | 'key-breakdown'
+  | 'classroom-blueprint';
+
+export interface ExplainerScene {
+  id: string;
+  index: number;
+  startSec: number;
+  endSec: number;
+  sceneKind: ExplainerSceneKind;
+  badgeLabel: string;
+  headline: string;
+  subtitle: string;
+  narrationText: string;
+  visualPoints: string[];
+  highlightMetric?: {
+    label: string;
+    expression: string;
+    note: string;
+  };
+  classroomSnapshot?: {
+    gradeLevel: string;
+    duration: string;
+    objective: string;
+  };
+}
+
 export interface Course {
   id: string;
   title: string;
@@ -123,6 +183,7 @@ export interface Course {
   lessons: Lesson[];
   quiz: QuizQuestion[];
   pathwayConfig?: CoursePathwayConfig;
+  detailedSpec?: CourseDetailedSpec;
 }
 
 export interface QuizResult {
@@ -133,6 +194,11 @@ export interface QuizResult {
   passed: boolean;
   completedAt: string;
   certificateId: string;
+  attemptCount?: number;
+  failedAttempts?: number;
+  lastFailedAtMs?: number;
+  cooldownUntilMs?: number;
+  reviewedMaterialsAtMs?: number;
 }
 
 export type ScheduleSessionType = 'webinar' | 'workshop' | 'qa';
@@ -266,6 +332,13 @@ export interface DiscussionPost {
   isOwn?: boolean;
 }
 
+export interface StoredLessonVideoCheckpoint {
+  maxWatchedSec: number;
+  answeredIds: string[];
+}
+
+export type VideoCheckpointMap = Record<string, StoredLessonVideoCheckpoint>;
+
 export interface LearnerProgress {
   learnerName: string;
   designation: string;
@@ -281,6 +354,9 @@ export interface LearnerProgress {
   customDiscussionPosts: DiscussionPost[];
   customDiscussionReplies: Record<string, DiscussionReply[]>;
   helpfulDiscussionIds: string[];
+  pathwayProgress?: CertificationPathwayProgress;
+  videoCheckpoints?: VideoCheckpointMap;
+  institutionId?: string;
 }
 
 export type PedagogyTipConceptKind =
@@ -358,6 +434,11 @@ export interface InteractiveLearningResult {
   quizChecked: boolean;
   dragDropSolved: boolean;
   scenarioSolved: boolean;
+  matchingSolved?: boolean;
+  mythFactSolved?: boolean;
+  fillBlankSolved?: boolean;
+  flashcardsSolved?: boolean;
+  sortingSolved?: boolean;
   completedAt?: string;
 }
 
@@ -366,7 +447,10 @@ export type AssignmentArtifactType =
   | 'worksheet'
   | 'digital-content';
 
+export type AssignmentReviewStatus = 'submitted' | 'approved' | 'needs_revision';
+
 export interface PracticalAssignmentSubmission {
+  id?: string;
   courseId: string;
   artifactType: AssignmentArtifactType;
   title: string;
@@ -376,6 +460,98 @@ export interface PracticalAssignmentSubmission {
   assessmentMethod: string;
   attachmentName?: string;
   submittedAt: string;
+  reviewStatus?: AssignmentReviewStatus;
+  mentorScore?: number;
+  mentorFeedback?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+}
+
+export interface AssignmentSubmissionRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  schoolName: string;
+  courseId: string;
+  courseTitle: string;
+  artifactType: AssignmentArtifactType;
+  title: string;
+  gradeAndDuration: string;
+  learningObjective: string;
+  activitiesAndMaterials: string;
+  assessmentMethod: string;
+  attachmentName: string;
+  submittedAt: string;
+  status: AssignmentReviewStatus;
+  mentorScore: number;
+  mentorFeedback: string;
+  reviewedByUid: string;
+  reviewedByName: string;
+  reviewedAt: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface VerifiedCertificateRecord {
+  certificateId: string;
+  userId: string;
+  recipientName: string;
+  designation: string;
+  schoolName: string;
+  courseId: string;
+  courseTitle: string;
+  academyLabel: string;
+  cpdHoursLabel: string;
+  score: number;
+  total: number;
+  percentage: number;
+  issuedAtLabel: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type InstitutionSeatPlan = 'standard' | 'pro_school';
+
+export interface InstitutionRecord {
+  id: string;
+  name: string;
+  eiinOrCode: string;
+  district: string;
+  joinCode: string;
+  headTeacherUid: string;
+  headTeacherName: string;
+  headTeacherEmail: string;
+  seatPlan: InstitutionSeatPlan;
+  maxSeats: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface InstitutionJoinCodeLookup {
+  joinCode: string;
+  institutionId: string;
+  institutionName: string;
+  district: string;
+  seatPlan: InstitutionSeatPlan;
+  active: boolean;
+}
+
+export interface InstitutionMemberRecord {
+  uid: string;
+  institutionId: string;
+  displayName: string;
+  designation: string;
+  role: 'head_teacher' | 'teacher';
+  seatStatus: 'active' | 'revoked';
+  completedLessonsCount: number;
+  totalStudyMinutes: number;
+  passedQuizzesCount: number;
+  avgQuizPercentage: number;
+  certificatesCount: number;
+  lastActiveAtMs: number;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface CertificationPathwayProgress {
@@ -414,7 +590,12 @@ export interface AccessControlConfig {
   updatedByUid?: string;
 }
 
-export type PaymentMethodType = 'bKash' | 'Nagad' | 'Rocket' | 'Bank';
+export type PaymentMethodType =
+  | 'bKash'
+  | 'Nagad'
+  | 'Rocket'
+  | 'Bank'
+  | 'OnlineGateway';
 
 export type PaymentRequestStatus = 'pending' | 'approved' | 'rejected';
 
@@ -431,6 +612,9 @@ export interface PaymentRequestRecord {
   status: PaymentRequestStatus;
   reviewedByUid: string;
   reviewNote: string;
+  gatewayProvider?: string;
+  gatewayReference?: string;
+  gatewaySignature?: string;
   createdAtMs: number;
   updatedAtMs: number;
 }

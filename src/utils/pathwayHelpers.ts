@@ -74,6 +74,7 @@ export function buildPreAssessmentQuestions(
   const thirdLesson = course.lessons[2] ?? secondLesson ?? firstLesson;
   const firstQuiz = course.quiz[0];
   const secondQuiz = course.quiz[1] ?? firstQuiz;
+  const thirdQuiz = course.quiz[2] ?? secondQuiz ?? firstQuiz;
 
   const q1: PreAssessmentQuestionItem = firstQuiz
     ? {
@@ -136,7 +137,46 @@ export function buildPreAssessmentQuestions(
           'নিয়মিত গঠনমূলক মূল্যায়ন ও প্রামাণিক ফিডব্যাক শিক্ষকের পাঠদানকে পরিমার্জিত করে।'
       };
 
-  return [q1, q2, q3];
+  const q4: PreAssessmentQuestionItem = {
+    id: `${course.id}-pre-4`,
+    prompt: `“${secondLesson?.title ?? course.title}” পাঠদানে শিক্ষার্থীর সক্রিয়তা বাড়াতে কোন পদক্ষেপটি সেরা?`,
+    options: [
+      'কোনো উপকরণ ছাড়াই একটানা রিডিং পড়ানো',
+      secondLesson?.material.actionChecklist[0] ??
+        'জোড়ায় আলোচনা ও বাস্তব সমস্যা সমাধানের কাজ যুক্ত করা',
+      'প্রশ্ন করলে উত্তর না দিয়ে এড়িয়ে যাওয়া',
+      'কেবল মুখস্থ সংজ্ঞা লিখতে দেওয়া'
+    ],
+    correctIndex: 1,
+    diagnosticNote:
+      secondLesson?.material.summary ??
+      'জোড়ায় বা দলীয় কাজ শিক্ষার্থীদের গভীর অনুধাবন ও আগ্রহ বাড়ায়।'
+  };
+
+  const q5: PreAssessmentQuestionItem = thirdQuiz
+    ? {
+        id: `${course.id}-pre-5`,
+        prompt: `শিখন প্রয়োগ যাচাই: ${thirdQuiz.question}`,
+        options: thirdQuiz.options,
+        correctIndex: thirdQuiz.correctIndex,
+        diagnosticNote: thirdQuiz.explanation
+      }
+    : {
+        id: `${course.id}-pre-5`,
+        prompt: `‘${thirdLesson?.title ?? course.title}’ থেকে প্রাপ্ত জ্ঞান শ্রেণিকক্ষে দীর্ঘস্থায়ী করতে কী করা উচিত?`,
+        options: [
+          'ক্লাস শেষে কোনো ফলো-আপ না রাখা',
+          thirdLesson?.material.keyPoints[0] ??
+            'সংক্ষিপ্ত প্রতিফলন, গঠনমূলক ফিডব্যাক ও বাস্তব অনুশীলনের ধারাবাহিকতা রাখা',
+          'একদিনে পুরো সিলেবাস শেষ করা',
+          'শিক্ষার্থীর মতামত বাদ দেওয়া'
+        ],
+        correctIndex: 1,
+        diagnosticNote:
+          'নিয়মিত প্রতিফলন ও বাস্তব প্রয়োগ মডিউলের শিখনকে স্থায়ী অভ্যাসে রূপান্তর করে।'
+      };
+
+  return [q1, q2, q3, q4, q5];
 }
 
 export interface DragDropStepItem {

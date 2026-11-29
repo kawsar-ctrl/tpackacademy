@@ -26,6 +26,7 @@ import { GlassTiltCard } from './GlassTiltCard';
 import { toBengaliDigits } from '../utils/lmsHelpers';
 import { computeCoursePathwayStatus } from '../utils/pathwayHelpers';
 import { ACADEMIES, getAcademyMeta } from '../data/academiesData';
+import { getDetailedCourseSpec } from '../data/courseDetailsCatalog';
 
 interface CourseCarouselSectionProps {
   courses: Course[];
@@ -40,6 +41,7 @@ interface CourseCarouselSectionProps {
   onOpenCourse: (courseId: string) => void;
   onOpenQuizOrCertificate: (courseId: string, passed: boolean) => void;
   onOpenUpgradeModal?: () => void;
+  onInspectCourseDetails?: (course: Course) => void;
   onResetFilters: () => void;
 }
 
@@ -77,6 +79,7 @@ export const CourseCarouselSection: React.FC<CourseCarouselSectionProps> = ({
   onOpenCourse,
   onOpenQuizOrCertificate,
   onOpenUpgradeModal,
+  onInspectCourseDetails,
   onResetFilters
 }) => {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -324,6 +327,25 @@ export const CourseCarouselSection: React.FC<CourseCarouselSectionProps> = ({
             <p className="text-sm text-[#3F5247] leading-relaxed line-clamp-3">
               {course.description}
             </p>
+
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-[#3F5247] truncate max-w-[230px]">
+                {getDetailedCourseSpec(course).coreFrameworks.slice(0, 2).join(' · ')}
+              </span>
+              {onInspectCourseDetails && (
+                <button
+                  type="button"
+                  tabIndex={isFocused ? 0 : -1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onInspectCourseDetails(course);
+                  }}
+                  className="font-semibold text-[#15803D] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  বিস্তারিত সিলেবাস →
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

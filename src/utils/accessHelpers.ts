@@ -104,6 +104,7 @@ export function computeEffectiveAccess(params: {
   isDelegatedModuleManager: boolean;
   userAccess: UserAccessRecord | null;
   accessConfig: AccessControlConfig;
+  institutionSeatProActive?: boolean;
   nowMs?: number;
 }): EffectiveAccessState {
   const {
@@ -112,6 +113,7 @@ export function computeEffectiveAccess(params: {
     isDelegatedModuleManager,
     userAccess,
     accessConfig,
+    institutionSeatProActive = false,
     nowMs = Date.now()
   } = params;
 
@@ -230,17 +232,18 @@ export function computeEffectiveAccess(params: {
   }
 
   const hasFullOverride = Boolean(userAccess?.allowFullOverride);
-  const proActive =
+  const individualProActive =
     hasFullOverride ||
     (userAccess?.planTier === 'annual_pro' &&
       (userAccess.proExpiresAtMs === 0 || userAccess.proExpiresAtMs > nowMs));
 
-  if (proActive) {
+  if (individualProActive || institutionSeatProActive) {
     const msLeft =
       userAccess && userAccess.proExpiresAtMs > nowMs
         ? userAccess.proExpiresAtMs - nowMs
         : accessConfig.annualDurationDays * 86400000;
     const daysRemaining = Math.max(1, Math.ceil(msLeft / 86400000));
+    const viaInstitutionOnly = !individualProActive && institutionSeatProActive;
     return {
       status: 'annual_pro',
       isSignedIn: true,
@@ -257,8 +260,12 @@ export function computeEffectiveAccess(params: {
       canGetCertificate: true,
       canManageModules: false,
       canControlPlatform: false,
-      statusLabelBn: `প্রো প্ল্যান (${toBengaliDigits(daysRemaining)} দিন বাকি)`,
-      statusDetailBn: '১ বছরের পূর্ণাঙ্গ এক্সেস — সব মডিউল, ভিডিও ও সনদ আনলকড'
+      statusLabelBn: viaInstitutionOnly
+        ? 'প্রাতিষ্ঠানিক প্রো সিট'
+        : `প্রো প্ল্যান (${toBengaliDigits(daysRemaining)} দিন বাকি)`,
+      statusDetailBn: viaInstitutionOnly
+        ? 'বিদ্যালয়ের প্রাতিষ্ঠানিক প্রো লাইসেন্সের মাধ্যমে সব মডিউল, ভিডিও ও সনদ আনলকড'
+        : '১ বছরের পূর্ণাঙ্গ এক্সেস — সব মডিউল, ভিডিও ও সনদ আনলকড'
     };
   }
 

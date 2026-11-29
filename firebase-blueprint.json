@@ -106,6 +106,19 @@
           "type": "array",
           "description": "IDs of discussion posts marked helpful (max 200)."
         },
+        "pathwayProgress": {
+          "type": "object",
+          "description": "Cloud-synced 5-step pathway progress (preAssessments, interactiveResults, assignments)."
+        },
+        "videoCheckpoints": {
+          "type": "object",
+          "description": "Per-lesson video progress checkpoints (maxWatchedSec and answeredIds)."
+        },
+        "institutionId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional joined school/institution ID."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -506,7 +519,7 @@
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
         "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "method": { "type": "string", "enum": ["bKash", "Nagad", "Rocket", "Bank"] },
+        "method": { "type": "string", "enum": ["bKash", "Nagad", "Rocket", "Bank", "OnlineGateway"] },
         "senderPhone": { "type": "string", "minLength": 6, "maxLength": 30 },
         "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
         "amountBdt": { "type": "number" },
@@ -514,6 +527,9 @@
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "reviewedByUid": { "type": "string", "maxLength": 128 },
         "reviewNote": { "type": "string", "maxLength": 400 },
+        "gatewayProvider": { "type": "string", "maxLength": 60 },
+        "gatewayReference": { "type": "string", "maxLength": 120 },
+        "gatewaySignature": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -553,6 +569,195 @@
         "displayName",
         "role",
         "grantedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerifiedCertificateDoc": {
+      "title": "VerifiedCertificateDoc",
+      "description": "Public QR-verifiable CPD certificate attestation record without private PII.",
+      "type": "object",
+      "properties": {
+        "certificateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "schoolName": { "type": "string", "maxLength": 160 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "academyLabel": { "type": "string", "maxLength": 120 },
+        "cpdHoursLabel": { "type": "string", "maxLength": 60 },
+        "score": { "type": "number" },
+        "total": { "type": "number" },
+        "percentage": { "type": "number" },
+        "issuedAtLabel": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "certificateId",
+        "userId",
+        "recipientName",
+        "designation",
+        "schoolName",
+        "courseId",
+        "courseTitle",
+        "academyLabel",
+        "cpdHoursLabel",
+        "score",
+        "total",
+        "percentage",
+        "issuedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AssignmentSubmissionDoc": {
+      "title": "AssignmentSubmissionDoc",
+      "description": "Teacher practical assignment submission and mentor review record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "schoolName": { "type": "string", "maxLength": 160 },
+        "courseId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artifactType": { "type": "string", "enum": ["lesson-plan", "worksheet", "digital-content"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "gradeAndDuration": { "type": "string", "maxLength": 120 },
+        "learningObjective": { "type": "string", "maxLength": 1500 },
+        "activitiesAndMaterials": { "type": "string", "maxLength": 6000 },
+        "assessmentMethod": { "type": "string", "maxLength": 600 },
+        "attachmentName": { "type": "string", "maxLength": 180 },
+        "submittedAt": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["submitted", "approved", "needs_revision"] },
+        "mentorScore": { "type": "number" },
+        "mentorFeedback": { "type": "string", "maxLength": 1500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userName",
+        "userEmail",
+        "schoolName",
+        "courseId",
+        "courseTitle",
+        "artifactType",
+        "title",
+        "gradeAndDuration",
+        "learningObjective",
+        "activitiesAndMaterials",
+        "assessmentMethod",
+        "attachmentName",
+        "submittedAt",
+        "status",
+        "mentorScore",
+        "mentorFeedback",
+        "reviewedByUid",
+        "reviewedByName",
+        "reviewedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstitutionDoc": {
+      "title": "InstitutionDoc",
+      "description": "School or madrasah B2B institution workspace managed by a Head Teacher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "eiinOrCode": { "type": "string", "maxLength": 40 },
+        "district": { "type": "string", "maxLength": 80 },
+        "joinCode": { "type": "string", "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "headTeacherUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "headTeacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "headTeacherEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "seatPlan": { "type": "string", "enum": ["standard", "pro_school"] },
+        "maxSeats": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "eiinOrCode",
+        "district",
+        "joinCode",
+        "headTeacherUid",
+        "headTeacherName",
+        "headTeacherEmail",
+        "seatPlan",
+        "maxSeats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstitutionJoinCodeDoc": {
+      "title": "InstitutionJoinCodeDoc",
+      "description": "Non-PII school join code lookup document.",
+      "type": "object",
+      "properties": {
+        "joinCode": { "type": "string", "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "institutionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "institutionName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "district": { "type": "string", "maxLength": 80 },
+        "seatPlan": { "type": "string", "enum": ["standard", "pro_school"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "joinCode",
+        "institutionId",
+        "institutionName",
+        "district",
+        "seatPlan",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InstitutionMemberDoc": {
+      "title": "InstitutionMemberDoc",
+      "description": "Teacher training progress summary inside an institution workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "institutionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["head_teacher", "teacher"] },
+        "seatStatus": { "type": "string", "enum": ["active", "revoked"] },
+        "completedLessonsCount": { "type": "number" },
+        "totalStudyMinutes": { "type": "number" },
+        "passedQuizzesCount": { "type": "number" },
+        "avgQuizPercentage": { "type": "number" },
+        "certificatesCount": { "type": "number" },
+        "lastActiveAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "institutionId",
+        "displayName",
+        "designation",
+        "role",
+        "seatStatus",
+        "completedLessonsCount",
+        "totalStudyMinutes",
+        "passedQuizzesCount",
+        "avgQuizPercentage",
+        "certificatesCount",
+        "lastActiveAtMs",
         "createdAt",
         "updatedAt"
       ]
@@ -606,6 +811,36 @@
         "$ref": "#/entities/AdminRoleDoc"
       },
       "description": "Delegated module manager records provisioned and revoked strictly by Super Admin."
+    },
+    "/verifiedCertificates/{certificateId}": {
+      "schema": {
+        "$ref": "#/entities/VerifiedCertificateDoc"
+      },
+      "description": "Publicly verifiable CPD certificate lookup records keyed by certificateId."
+    },
+    "/assignmentSubmissions/{submissionId}": {
+      "schema": {
+        "$ref": "#/entities/AssignmentSubmissionDoc"
+      },
+      "description": "Teacher practical assignment submissions reviewed and scored by mentors/module managers."
+    },
+    "/institutions/{institutionId}": {
+      "schema": {
+        "$ref": "#/entities/InstitutionDoc"
+      },
+      "description": "B2B school/institution workspace managed by a Head Teacher and Super Admin."
+    },
+    "/institutionJoinCodes/{joinCode}": {
+      "schema": {
+        "$ref": "#/entities/InstitutionJoinCodeDoc"
+      },
+      "description": "Non-PII school join code index allowing verified teachers to join their institution."
+    },
+    "/institutions/{institutionId}/members/{memberUid}": {
+      "schema": {
+        "$ref": "#/entities/InstitutionMemberDoc"
+      },
+      "description": "Master-gated institution teacher progress summary subcollection."
     }
   }
 }

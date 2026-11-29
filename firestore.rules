@@ -136,6 +136,9 @@ service cloud.firestore {
           'studySecondsByDate',
           'activityCountByDate',
           'helpfulDiscussionIds',
+          'pathwayProgress',
+          'videoCheckpoints',
+          'institutionId',
           'createdAt',
           'updatedAt'
         ])
@@ -158,6 +161,9 @@ service cloud.firestore {
         && data.activityCountByDate is map
         && data.activityCountByDate.size() <= 366
         && isValidStringList(data.helpfulDiscussionIds, 200)
+        && (!('pathwayProgress' in data) || (data.pathwayProgress is map && data.pathwayProgress.size() <= 5))
+        && (!('videoCheckpoints' in data) || (data.videoCheckpoints is map && data.videoCheckpoints.size() <= 200))
+        && (!('institutionId' in data) || (data.institutionId is string && data.institutionId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -511,6 +517,9 @@ service cloud.firestore {
           'status',
           'reviewedByUid',
           'reviewNote',
+          'gatewayProvider',
+          'gatewayReference',
+          'gatewaySignature',
           'createdAt',
           'updatedAt'
         ])
@@ -526,7 +535,7 @@ service cloud.firestore {
         && data.userName.size() >= 1
         && data.userName.size() <= 120
         && data.method is string
-        && (data.method == 'bKash' || data.method == 'Nagad' || data.method == 'Rocket' || data.method == 'Bank')
+        && (data.method == 'bKash' || data.method == 'Nagad' || data.method == 'Rocket' || data.method == 'Bank' || data.method == 'OnlineGateway')
         && data.senderPhone is string
         && data.senderPhone.size() >= 6
         && data.senderPhone.size() <= 30
@@ -544,6 +553,9 @@ service cloud.firestore {
         && data.reviewedByUid.size() <= 128
         && data.reviewNote is string
         && data.reviewNote.size() <= 400
+        && (!('gatewayProvider' in data) || (data.gatewayProvider is string && data.gatewayProvider.size() <= 60))
+        && (!('gatewayReference' in data) || (data.gatewayReference is string && data.gatewayReference.size() <= 120))
+        && (!('gatewaySignature' in data) || (data.gatewaySignature is string && data.gatewaySignature.size() <= 200))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -581,6 +593,339 @@ service cloud.firestore {
         && data.grantedByUid.size() >= 1
         && data.grantedByUid.size() <= 128
         && data.grantedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerifiedCertificate(data, certId) {
+      return data.keys().hasAll([
+          'certificateId',
+          'userId',
+          'recipientName',
+          'designation',
+          'schoolName',
+          'courseId',
+          'courseTitle',
+          'academyLabel',
+          'cpdHoursLabel',
+          'score',
+          'total',
+          'percentage',
+          'issuedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'certificateId',
+          'userId',
+          'recipientName',
+          'designation',
+          'schoolName',
+          'courseId',
+          'courseTitle',
+          'academyLabel',
+          'cpdHoursLabel',
+          'score',
+          'total',
+          'percentage',
+          'issuedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.certificateId is string
+        && data.certificateId == certId
+        && isValidId(data.certificateId)
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.recipientName is string
+        && data.recipientName.size() >= 1
+        && data.recipientName.size() <= 120
+        && data.designation is string
+        && data.designation.size() <= 120
+        && data.schoolName is string
+        && data.schoolName.size() <= 160
+        && isValidId(data.courseId)
+        && data.courseTitle is string
+        && data.courseTitle.size() >= 1
+        && data.courseTitle.size() <= 160
+        && data.academyLabel is string
+        && data.academyLabel.size() <= 120
+        && data.cpdHoursLabel is string
+        && data.cpdHoursLabel.size() <= 60
+        && data.score is number
+        && data.score >= 0
+        && data.score <= 100
+        && data.total is number
+        && data.total >= 1
+        && data.total <= 100
+        && data.percentage is number
+        && data.percentage >= 0
+        && data.percentage <= 100
+        && data.issuedAtLabel is string
+        && data.issuedAtLabel.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssignmentSubmission(data, submissionId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'userName',
+          'userEmail',
+          'schoolName',
+          'courseId',
+          'courseTitle',
+          'artifactType',
+          'title',
+          'gradeAndDuration',
+          'learningObjective',
+          'activitiesAndMaterials',
+          'assessmentMethod',
+          'attachmentName',
+          'submittedAt',
+          'status',
+          'mentorScore',
+          'mentorFeedback',
+          'reviewedByUid',
+          'reviewedByName',
+          'reviewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'userName',
+          'userEmail',
+          'schoolName',
+          'courseId',
+          'courseTitle',
+          'artifactType',
+          'title',
+          'gradeAndDuration',
+          'learningObjective',
+          'activitiesAndMaterials',
+          'assessmentMethod',
+          'attachmentName',
+          'submittedAt',
+          'status',
+          'mentorScore',
+          'mentorFeedback',
+          'reviewedByUid',
+          'reviewedByName',
+          'reviewedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == submissionId
+        && isValidId(data.id)
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.userName is string
+        && data.userName.size() >= 1
+        && data.userName.size() <= 120
+        && data.userEmail is string
+        && data.userEmail.size() >= 3
+        && data.userEmail.size() <= 254
+        && data.schoolName is string
+        && data.schoolName.size() <= 160
+        && isValidId(data.courseId)
+        && data.courseTitle is string
+        && data.courseTitle.size() >= 1
+        && data.courseTitle.size() <= 160
+        && (data.artifactType == 'lesson-plan' || data.artifactType == 'worksheet' || data.artifactType == 'digital-content')
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.gradeAndDuration is string
+        && data.gradeAndDuration.size() <= 120
+        && data.learningObjective is string
+        && data.learningObjective.size() <= 1500
+        && data.activitiesAndMaterials is string
+        && data.activitiesAndMaterials.size() <= 6000
+        && data.assessmentMethod is string
+        && data.assessmentMethod.size() <= 600
+        && data.attachmentName is string
+        && data.attachmentName.size() <= 180
+        && data.submittedAt is string
+        && data.submittedAt.size() <= 80
+        && (data.status == 'submitted' || data.status == 'approved' || data.status == 'needs_revision')
+        && data.mentorScore is number
+        && data.mentorScore >= 0
+        && data.mentorScore <= 100
+        && data.mentorFeedback is string
+        && data.mentorFeedback.size() <= 1500
+        && data.reviewedByUid is string
+        && data.reviewedByUid.size() <= 128
+        && data.reviewedByName is string
+        && data.reviewedByName.size() <= 120
+        && data.reviewedAt is string
+        && data.reviewedAt.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitution(data, institutionId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'eiinOrCode',
+          'district',
+          'joinCode',
+          'headTeacherUid',
+          'headTeacherName',
+          'headTeacherEmail',
+          'seatPlan',
+          'maxSeats',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'eiinOrCode',
+          'district',
+          'joinCode',
+          'headTeacherUid',
+          'headTeacherName',
+          'headTeacherEmail',
+          'seatPlan',
+          'maxSeats',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string
+        && data.id == institutionId
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 160
+        && data.eiinOrCode is string
+        && data.eiinOrCode.size() <= 40
+        && data.district is string
+        && data.district.size() <= 80
+        && data.joinCode is string
+        && data.joinCode.size() >= 4
+        && data.joinCode.size() <= 20
+        && isValidId(data.joinCode)
+        && data.headTeacherUid is string
+        && isValidId(data.headTeacherUid)
+        && data.headTeacherName is string
+        && data.headTeacherName.size() >= 1
+        && data.headTeacherName.size() <= 120
+        && data.headTeacherEmail is string
+        && data.headTeacherEmail.size() >= 3
+        && data.headTeacherEmail.size() <= 254
+        && (data.seatPlan == 'standard' || data.seatPlan == 'pro_school')
+        && data.maxSeats is number
+        && data.maxSeats >= 1
+        && data.maxSeats <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitutionJoinCode(data, joinCode) {
+      return data.keys().hasAll([
+          'joinCode',
+          'institutionId',
+          'institutionName',
+          'district',
+          'seatPlan',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'joinCode',
+          'institutionId',
+          'institutionName',
+          'district',
+          'seatPlan',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.joinCode is string
+        && data.joinCode == joinCode
+        && isValidId(data.joinCode)
+        && data.joinCode.size() <= 20
+        && isValidId(data.institutionId)
+        && data.institutionName is string
+        && data.institutionName.size() >= 2
+        && data.institutionName.size() <= 160
+        && data.district is string
+        && data.district.size() <= 80
+        && (data.seatPlan == 'standard' || data.seatPlan == 'pro_school')
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInstitutionMember(data, institutionId, memberUid) {
+      return data.keys().hasAll([
+          'uid',
+          'institutionId',
+          'displayName',
+          'designation',
+          'role',
+          'seatStatus',
+          'completedLessonsCount',
+          'totalStudyMinutes',
+          'passedQuizzesCount',
+          'avgQuizPercentage',
+          'certificatesCount',
+          'lastActiveAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'institutionId',
+          'displayName',
+          'designation',
+          'role',
+          'seatStatus',
+          'completedLessonsCount',
+          'totalStudyMinutes',
+          'passedQuizzesCount',
+          'avgQuizPercentage',
+          'certificatesCount',
+          'lastActiveAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.institutionId is string
+        && data.institutionId == institutionId
+        && isValidId(data.institutionId)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.designation is string
+        && data.designation.size() <= 120
+        && (data.role == 'head_teacher' || data.role == 'teacher')
+        && (data.seatStatus == 'active' || data.seatStatus == 'revoked')
+        && data.completedLessonsCount is number
+        && data.completedLessonsCount >= 0
+        && data.completedLessonsCount <= 2000
+        && data.totalStudyMinutes is number
+        && data.totalStudyMinutes >= 0
+        && data.totalStudyMinutes <= 500000
+        && data.passedQuizzesCount is number
+        && data.passedQuizzesCount >= 0
+        && data.passedQuizzesCount <= 500
+        && data.avgQuizPercentage is number
+        && data.avgQuizPercentage >= 0
+        && data.avgQuizPercentage <= 100
+        && data.certificatesCount is number
+        && data.certificatesCount >= 0
+        && data.certificatesCount <= 500
+        && data.lastActiveAtMs is number
+        && data.lastActiveAtMs >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -674,6 +1019,9 @@ service cloud.firestore {
               'studySecondsByDate',
               'activityCountByDate',
               'helpfulDiscussionIds',
+              'pathwayProgress',
+              'videoCheckpoints',
+              'institutionId',
               'updatedAt'
             ])
           );
@@ -900,6 +1248,279 @@ service cloud.firestore {
           (configId == 'moduleLayout' && isModuleManager())
           || (configId == 'accessControl' && isSuperAdmin())
         );
+    }
+
+    match /verifiedCertificates/{certificateId} {
+      allow get: if isValidId(certificateId);
+      allow list: if false;
+
+      allow create: if isValidId(certificateId)
+        && isVerifiedUser()
+        && isValidVerifiedCertificate(incoming(), certificateId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(certificateId)
+        && isVerifiedUser()
+        && isValidVerifiedCertificate(incoming(), certificateId)
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().certificateId == existing().certificateId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'recipientName',
+          'designation',
+          'schoolName',
+          'courseTitle',
+          'academyLabel',
+          'cpdHoursLabel',
+          'score',
+          'total',
+          'percentage',
+          'issuedAtLabel',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(certificateId) && isSuperAdmin();
+    }
+
+    match /assignmentSubmissions/{submissionId} {
+      allow get: if isValidId(submissionId)
+        && (isModuleManager() || (isVerifiedUser() && existing().userId == request.auth.uid));
+
+      allow list: if isBootstrappedAdminEmail()
+        || isModuleManager()
+        || (isVerifiedUser() && existing().userId == request.auth.uid);
+
+      allow create: if isValidId(submissionId)
+        && isVerifiedUser()
+        && isValidAssignmentSubmission(incoming(), submissionId)
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'submitted'
+        && incoming().mentorScore == 0
+        && incoming().mentorFeedback == ''
+        && incoming().reviewedByUid == ''
+        && incoming().reviewedByName == ''
+        && incoming().reviewedAt == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(submissionId)
+        && isValidAssignmentSubmission(incoming(), submissionId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().courseId == existing().courseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isVerifiedUser()
+            && existing().userId == request.auth.uid
+            && incoming().status == 'submitted'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'userName',
+              'schoolName',
+              'courseTitle',
+              'artifactType',
+              'title',
+              'gradeAndDuration',
+              'learningObjective',
+              'activitiesAndMaterials',
+              'assessmentMethod',
+              'attachmentName',
+              'submittedAt',
+              'status',
+              'updatedAt'
+            ])
+          )
+          || (
+            isModuleManager()
+            && incoming().reviewedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'mentorScore',
+              'mentorFeedback',
+              'reviewedByUid',
+              'reviewedByName',
+              'reviewedAt',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(submissionId) && isSuperAdmin();
+    }
+
+    match /institutions/{institutionId} {
+      allow get: if isValidId(institutionId)
+        && isVerifiedUser()
+        && (
+          existing().headTeacherUid == request.auth.uid
+          || isSuperAdmin()
+          || exists(/databases/$(database)/documents/institutions/$(institutionId)/members/$(request.auth.uid))
+        );
+
+      allow list: if isBootstrappedAdminEmail()
+        || (isVerifiedUser() && existing().headTeacherUid == request.auth.uid);
+
+      allow create: if isValidId(institutionId)
+        && isVerifiedUser()
+        && isValidInstitution(incoming(), institutionId)
+        && incoming().headTeacherUid == request.auth.uid
+        && incoming().headTeacherEmail == request.auth.token.email
+        && (isSuperAdmin() || (incoming().seatPlan == 'standard' && incoming().maxSeats <= 50))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(institutionId)
+        && isValidInstitution(incoming(), institutionId)
+        && incoming().id == existing().id
+        && incoming().headTeacherUid == existing().headTeacherUid
+        && incoming().headTeacherEmail == existing().headTeacherEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isVerifiedUser()
+            && existing().headTeacherUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'eiinOrCode',
+              'district',
+              'headTeacherName',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(institutionId) && isSuperAdmin();
+
+      match /members/{memberUid} {
+        allow get: if isValidId(institutionId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && (
+            memberUid == request.auth.uid
+            || get(/databases/$(database)/documents/institutions/$(institutionId)).data.headTeacherUid == request.auth.uid
+            || isSuperAdmin()
+          );
+
+        allow list: if isValidId(institutionId)
+          && isVerifiedUser()
+          && (
+            get(/databases/$(database)/documents/institutions/$(institutionId)).data.headTeacherUid == request.auth.uid
+            || isBootstrappedAdminEmail()
+          );
+
+        allow create: if isValidId(institutionId)
+          && isValidId(memberUid)
+          && isOwner(memberUid)
+          && isValidInstitutionMember(incoming(), institutionId, memberUid)
+          && incoming().seatStatus == 'active'
+          && (
+            exists(/databases/$(database)/documents/institutions/$(institutionId))
+            || existsAfter(/databases/$(database)/documents/institutions/$(institutionId))
+          )
+          && (
+            incoming().role == 'teacher'
+            || (
+              incoming().role == 'head_teacher'
+              && (
+                getAfter(/databases/$(database)/documents/institutions/$(institutionId)).data.headTeacherUid == request.auth.uid
+              )
+            )
+          )
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(institutionId)
+          && isValidId(memberUid)
+          && isValidInstitutionMember(incoming(), institutionId, memberUid)
+          && incoming().uid == existing().uid
+          && incoming().institutionId == existing().institutionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/institutions/$(institutionId))
+          && (
+            (
+              isOwner(memberUid)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName',
+                'designation',
+                'completedLessonsCount',
+                'totalStudyMinutes',
+                'passedQuizzesCount',
+                'avgQuizPercentage',
+                'certificatesCount',
+                'lastActiveAtMs',
+                'updatedAt'
+              ])
+            )
+            || (
+              (
+                get(/databases/$(database)/documents/institutions/$(institutionId)).data.headTeacherUid == request.auth.uid
+                || isSuperAdmin()
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role',
+                'seatStatus',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(institutionId)
+          && isValidId(memberUid)
+          && (
+            isOwner(memberUid)
+            || get(/databases/$(database)/documents/institutions/$(institutionId)).data.headTeacherUid == request.auth.uid
+            || isSuperAdmin()
+          );
+      }
+    }
+
+    match /institutionJoinCodes/{joinCode} {
+      allow get: if isValidId(joinCode) && isVerifiedUser();
+      allow list: if isBootstrappedAdminEmail();
+
+      allow create: if isValidId(joinCode)
+        && isVerifiedUser()
+        && isValidInstitutionJoinCode(incoming(), joinCode)
+        && (
+          exists(/databases/$(database)/documents/institutions/$(incoming().institutionId))
+          || existsAfter(/databases/$(database)/documents/institutions/$(incoming().institutionId))
+        )
+        && getAfter(/databases/$(database)/documents/institutions/$(incoming().institutionId)).data.headTeacherUid == request.auth.uid
+        && (isSuperAdmin() || incoming().seatPlan == 'standard')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(joinCode)
+        && isValidInstitutionJoinCode(incoming(), joinCode)
+        && incoming().joinCode == existing().joinCode
+        && incoming().institutionId == existing().institutionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            isVerifiedUser()
+            && get(/databases/$(database)/documents/institutions/$(existing().institutionId)).data.headTeacherUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'institutionName',
+              'district',
+              'active',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(joinCode) && isSuperAdmin();
     }
   }
 }

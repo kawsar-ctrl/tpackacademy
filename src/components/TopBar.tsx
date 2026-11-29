@@ -21,7 +21,8 @@ const BASE_NAV_ITEMS: { id: NavTab; label: string }[] = [
   { id: 'quiz', label: 'কুইজ' },
   { id: 'calendar', label: 'প্রশিক্ষণ ক্যালেন্ডার' },
   { id: 'achievements', label: 'অর্জন ও ব্যাজ' },
-  { id: 'certificate', label: 'সার্টিফিকেট' }
+  { id: 'certificate', label: 'সার্টিফিকেট' },
+  { id: 'institution', label: 'প্রতিষ্ঠান' }
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({

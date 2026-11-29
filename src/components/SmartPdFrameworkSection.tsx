@@ -40,6 +40,7 @@ interface SmartPdFrameworkSectionProps {
   onOpenCourse: (courseId: string, pathwayStep?: PathwayStepId) => void;
   onOpenQuizOrCertificate: (courseId: string, passed: boolean) => void;
   onOpenUpgradeModal?: () => void;
+  onInspectCourseDetails?: (course: Course) => void;
 }
 
 type StatusFilter = 'all' | 'pending' | 'completed';
@@ -68,7 +69,8 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
   unlockedCourseIds,
   onOpenCourse,
   onOpenQuizOrCertificate,
-  onOpenUpgradeModal
+  onOpenUpgradeModal,
+  onInspectCourseDetails
 }) => {
   const [selectedPillar, setSelectedPillar] = useState<'all' | PdPillarId>('all');
   const [selectedTier, setSelectedTier] = useState<'all' | PdTierId>('all');
@@ -533,6 +535,21 @@ export const SmartPdFrameworkSection: React.FC<SmartPdFrameworkSectionProps> = (
                     <p className="text-xs text-[#3F5247] leading-relaxed">
                       {item.competencySummary}
                     </p>
+
+                    {onInspectCourseDetails && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matched = courses.find((c) => c.id === item.courseId);
+                            if (matched) onInspectCourseDetails(matched);
+                          }}
+                          className="text-xs font-semibold text-[#15803D] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          বিস্তারিত সিলেবাস ও কেস স্টাডি →
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-3 pt-2 border-t border-white/75">

@@ -1,8 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   Award,
   CheckCircle2,
   ClipboardCheck,
@@ -10,18 +8,18 @@ import {
   Download,
   FileCheck2,
   FileText,
-  GripVertical,
-  HelpCircle,
   Layers,
   Lock,
   PlayCircle,
   RotateCcw,
+  Shuffle,
   Sparkles,
   Trophy,
   Upload
 } from 'lucide-react';
 import {
   AssignmentArtifactType,
+  AssignmentSubmissionRecord,
   CertificationPathwayProgress,
   Course,
   EvaluatedAchievement,
@@ -33,14 +31,16 @@ import {
 } from '../types/lms';
 import {
   buildAssignmentTemplate,
-  buildInteractiveActivities,
-  buildPreAssessmentQuestions,
   CoursePathwayStatus,
-  downloadPracticalAssignmentTxt,
-  DragDropStepItem
+  downloadPracticalAssignmentTxt
 } from '../utils/pathwayHelpers';
+import {
+  buildWrongAnswerFeedback,
+  drawRandomPreAssessmentQuestions
+} from '../utils/assessmentBank';
 import { toBengaliDigits } from '../utils/lmsHelpers';
 import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
+import { InteractiveLearningLab } from './InteractiveLearningLab';
 
 export const PATHWAY_STEPS: {
   id: PathwayStepId;
@@ -188,14 +188,40 @@ export const PreAssessmentStepView: React.FC<PreAssessmentStepProps> = ({
   onSavePreAssessment,
   onNextStep
 }) => {
-  const questions = useMemo(() => buildPreAssessmentQuestions(course), [course]);
+  const [attemptNonce, setAttemptNonce] = useState(0);
+  const questions = useMemo(
+    () => drawRandomPreAssessmentQuestions(course, 5),
+    [course, attemptNonce]
+  );
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [showReview, setShowReview] = useState<boolean>(Boolean(savedResult));
+  const [submittedSnapshot, setSubmittedSnapshot] = useState<{
+    questions: typeof questions;
+    answers: Record<string, number>;
+  } | null>(null);
+  const prevCourseIdRef = useRef(course.id);
+  const prevSavedRef = useRef(savedResult);
 
   useEffect(() => {
-    setAnswers({});
-    setShowReview(Boolean(savedResult));
+    if (prevCourseIdRef.current !== course.id) {
+      prevCourseIdRef.current = course.id;
+      prevSavedRef.current = savedResult;
+      setAnswers({});
+      setSubmittedSnapshot(null);
+      setShowReview(Boolean(savedResult));
+      return;
+    }
+    if (!prevSavedRef.current && savedResult) {
+      setShowReview(true);
+    }
+    prevSavedRef.current = savedResult;
   }, [course.id, savedResult]);
+
+  const handleShuffleQuestions = () => {
+    setAnswers({});
+    setSubmittedSnapshot(null);
+    setAttemptNonce((n) => n + 1);
+  };
 
   const answeredCount = questions.filter((q) => answers[q.id] !== undefined).length;
 
@@ -213,6 +239,10 @@ export const PreAssessmentStepView: React.FC<PreAssessmentStepProps> = ({
           ? 'মধ্যম প্রস্তুতি (মাইক্রো-ভিডিওতে মূল কৌশল ঝালিয়ে নিন)'
           : 'প্রারম্ভিক ভিত্তি (প্রতিটি মাইক্রো-লেসন ধাপে ধাপে দেখুন)';
 
+    setSubmittedSnapshot({
+      questions: [...questions],
+      answers: { ...answers }
+    });
     onSavePreAssessment({
       courseId: course.id,
       score,
@@ -233,27 +263,38 @@ export const PreAssessmentStepView: React.FC<PreAssessmentStepProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/75">
         <div className="space-y-1">
           <div className="text-xs font-semibold text-[#15803D]">
-            ধাপ ০১ · Pre-Assessment (প্রশিক্ষণ পূর্ব দক্ষতা যাচাই)
+            ধাপ ০১ · Pre-Assessment (৫ প্রশ্নের র্যান্ডম ডায়াগনস্টিক যাচাই)
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-[#132219]">
             প্রশিক্ষণ শুরুর আগে আপনার প্রাথমিক ধারণা যাচাই করুন
           </h2>
           <p className="text-sm text-[#3F5247]">
-            এই ৩টি ডায়াগনস্টিক প্রশ্ন আপনার বর্তমান অবস্থান চিহ্নিত করবে এবং ভিডিও লেসন শেষে অগ্রগতির তুলনা দেখাবে।
+            প্রশ্ন ব্যাংক থেকে র্যান্ডমভাবে নির্বাচিত এই ৫টি ডায়াগনস্টিক প্রশ্ন আপনার বর্তমান অবস্থান চিহ্নিত করবে এবং ভিডিও লেসন শেষে অগ্রগতির তুলনা দেখাবে।
           </p>
         </div>
 
-        {savedResult && (
+        {savedResult && showReview ? (
           <button
             type="button"
             onClick={() => {
               setAnswers({});
+              setSubmittedSnapshot(null);
               setShowReview(false);
+              setAttemptNonce((n) => n + 1);
             }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#132219] btn-3d-glass rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#15803D]" />
-            <span>পুনরায় যাচাই করুন</span>
+            <span>নতুন প্রশ্নে পুনরায় যাচাই</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleShuffleQuestions}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#132219] btn-3d-glass rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-[#15803D]" />
+            <span>নতুন ৫টি র্যান্ডম প্রশ্ন</span>
           </button>
         )}
       </div>
@@ -285,6 +326,77 @@ export const PreAssessmentStepView: React.FC<PreAssessmentStepProps> = ({
             </button>
           </div>
 
+          {submittedSnapshot && (() => {
+            const wrongPre = submittedSnapshot.questions
+              .map((q, idx) => ({
+                q,
+                idx,
+                chosenIdx: submittedSnapshot.answers[q.id]
+              }))
+              .filter(
+                (item) =>
+                  item.chosenIdx !== undefined &&
+                  item.chosenIdx !== item.q.correctIndex
+              );
+
+            if (wrongPre.length === 0) {
+              return (
+                <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-xs sm:text-sm font-medium text-[#14532D] flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-[#15803D]" />
+                  <span>অভিনন্দন! Pre-Assessment-এর সবগুলো প্রশ্নের উত্তর সঠিক হয়েছে।</span>
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-[#132219]">
+                  ভুল উত্তরের পর্যালোচনা ও সঠিক উত্তর ({toBengaliDigits(wrongPre.length)}টি)
+                </h3>
+                <div className="space-y-3">
+                  {wrongPre.map(({ q, idx, chosenIdx }) => {
+                    const chosenText = q.options[chosenIdx] ?? '';
+                    const correctText = q.options[q.correctIndex] ?? '';
+                    const fb = buildWrongAnswerFeedback(
+                      chosenText,
+                      correctText,
+                      q.diagnosticNote
+                    );
+                    return (
+                      <div
+                        key={q.id}
+                        className="rounded-xl bg-white/80 border border-red-200/80 p-4 space-y-2 text-xs sm:text-sm"
+                      >
+                        <div className="font-bold text-[#132219]">
+                          <span className="font-mono text-[#DC2626] mr-1.5">
+                            ০{toBengaliDigits(idx + 1)}.
+                          </span>
+                          {q.prompt}
+                        </div>
+                        <div className="rounded-lg bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-[#991B1B] space-y-1">
+                          <div>
+                            <strong>আপনার উত্তর (ভুল):</strong> {chosenText}
+                          </div>
+                          <div>
+                            <strong>কেন ভুল:</strong> {fb.whyWrong}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-[#ECFDF5] border border-[#BBF7D0] px-3 py-2 text-[#14532D] space-y-1">
+                          <div>
+                            <strong>সঠিক উত্তর:</strong> {fb.correctOption}
+                          </div>
+                          <div>
+                            <strong>ব্যাখ্যা:</strong> {fb.explanation}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="space-y-3">
             <h3 className="text-sm font-bold text-[#132219]">
               এই মডিউলের শিখন-দিকনির্দেশনা (Diagnostic Notes)
@@ -314,7 +426,7 @@ export const PreAssessmentStepView: React.FC<PreAssessmentStepProps> = ({
               >
                 <legend className="text-sm sm:text-base font-bold text-[#132219] leading-snug mb-2">
                   <span className="font-mono text-[#15803D] mr-2">
-                    ০{toBengaliDigits(qIdx + 1)}.
+                    {qIdx < 9 ? '০' : ''}{toBengaliDigits(qIdx + 1)}.
                   </span>
                   {q.prompt}
                 </legend>
@@ -389,338 +501,13 @@ export const InteractiveLearningStepView: React.FC<InteractiveLearningStepProps>
   onUpdateInteractive,
   onNextStep
 }) => {
-  const bundle = useMemo(() => buildInteractiveActivities(course), [course]);
-
-  const [quizChoice, setQuizChoice] = useState<number | null>(null);
-  const [quizChecked, setQuizChecked] = useState<boolean>(
-    Boolean(savedInteractive?.quizChecked)
-  );
-
-  const [dragItems, setDragItems] = useState<DragDropStepItem[]>(
-    bundle.dragDropSteps
-  );
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragError, setDragError] = useState<string | null>(null);
-  const [dragSolved, setDragSolved] = useState<boolean>(
-    Boolean(savedInteractive?.dragDropSolved)
-  );
-
-  const [scenarioChoice, setScenarioChoice] = useState<number | null>(null);
-  const [scenarioSolved, setScenarioSolved] = useState<boolean>(
-    Boolean(savedInteractive?.scenarioSolved)
-  );
-
-  useEffect(() => {
-    setQuizChoice(null);
-    setQuizChecked(Boolean(savedInteractive?.quizChecked));
-    setDragItems(bundle.dragDropSteps);
-    setDragError(null);
-    setDragSolved(Boolean(savedInteractive?.dragDropSolved));
-    setScenarioChoice(null);
-    setScenarioSolved(Boolean(savedInteractive?.scenarioSolved));
-  }, [course.id, bundle.dragDropSteps, savedInteractive]);
-
-  const persistProgress = (
-    nextQuiz: boolean,
-    nextDrag: boolean,
-    nextScenario: boolean
-  ) => {
-    const allDone = nextQuiz && nextDrag && nextScenario;
-    onUpdateInteractive({
-      courseId: course.id,
-      quizChecked: nextQuiz,
-      dragDropSolved: nextDrag,
-      scenarioSolved: nextScenario,
-      completedAt: allDone
-        ? new Date().toLocaleDateString('bn-BD', {
-            year: 'numeric',
-            month: 'long',
-            day: 'numeric'
-          })
-        : undefined
-    });
-  };
-
-  const moveItem = (fromIdx: number, toIdx: number) => {
-    if (toIdx < 0 || toIdx >= dragItems.length || fromIdx === toIdx) return;
-    const next = [...dragItems];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    setDragItems(next);
-    setDragError(null);
-  };
-
-  const verifyDragDropOrder = () => {
-    const isCorrect = dragItems.every(
-      (item, idx) => item.correctOrder === idx + 1
-    );
-    if (isCorrect) {
-      setDragSolved(true);
-      setDragError(null);
-      persistProgress(quizChecked, true, scenarioSolved);
-    } else {
-      setDragError(
-        'ক্রমটি এখনো পুরোপুরি মেলেনি — ধাপ ১ (ভিত্তি) → ধাপ ২ → ধাপ ৩ → ধাপ ৪ (মূল্যায়ন) ক্রমানুসারে সাজিয়ে আবার যাচাই করুন।'
-      );
-    }
-  };
-
-  const doneCount =
-    (quizChecked ? 1 : 0) + (dragSolved ? 1 : 0) + (scenarioSolved ? 1 : 0);
-
   return (
-    <div className="space-y-6">
-      <div className="glass-surface rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-xs font-semibold text-[#15803D]">
-            ধাপ ০৩ · Interactive Learning (কুইজ, Drag & Drop ও Scenario-Based Activities)
-          </div>
-          <h2 className="text-xl font-bold text-[#132219]">
-            সক্রিয় অনুশীলন ও শ্রেণিকক্ষ পরিস্থিতি সিদ্ধান্ত ল্যাব
-          </h2>
-          <p className="text-sm text-[#3F5247]">
-            নিচের ৩টি ইন্টারঅ্যাক্টিভ কার্যক্রম সম্পন্ন করুন — প্রতিটিতে তাৎক্ষণিক ফিডব্যাক পাবেন।
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          <span className="text-xs font-mono tabular-nums font-bold text-[#15803D] glass-well px-3 py-2 rounded-xl">
-            {toBengaliDigits(doneCount)}/৩ কার্যক্রম সম্পন্ন
-          </span>
-          {doneCount === 3 && (
-            <button
-              type="button"
-              onClick={onNextStep}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold btn-3d-emerald rounded-xl whitespace-nowrap cursor-pointer"
-            >
-              <span>ধাপ ০৪: Assignment</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Activity 1: Quick Concept Quiz */}
-      <div className="glass-surface rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#15803D]">
-            <HelpCircle className="w-4 h-4" />
-            <span>কার্যক্রম ০১ · তাৎক্ষণিক কনসেপ্ট কুইজ</span>
-          </div>
-          {quizChecked && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D]">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>সম্পন্ন</span>
-            </span>
-          )}
-        </div>
-
-        <h3 className="text-base font-bold text-[#132219]">
-          {bundle.microQuiz.question}
-        </h3>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-          {bundle.microQuiz.options.map((opt, idx) => {
-            const isSelected = quizChoice === idx;
-            const isCorrect = bundle.microQuiz.correctIndex === idx;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setQuizChoice(idx);
-                  if (isCorrect) {
-                    setQuizChecked(true);
-                    persistProgress(true, dragSolved, scenarioSolved);
-                  }
-                }}
-                className={`text-left p-3.5 rounded-xl text-sm transition-all cursor-pointer ${
-                  isSelected
-                    ? isCorrect
-                      ? 'bg-[#DCFCE7]/85 border border-[#15803D] text-[#132219] font-semibold'
-                      : 'bg-[#FEF2F2]/90 border border-[#DC2626] text-[#991B1B]'
-                    : 'glass-well text-[#2C3E33] hover:bg-white/75'
-                }`}
-              >
-                {opt}
-              </button>
-            );
-          })}
-        </div>
-
-        {(quizChoice !== null || quizChecked) && (
-          <div className="p-3.5 rounded-xl glass-well text-xs sm:text-sm text-[#2C3E33] leading-relaxed">
-            <strong className="text-[#15803D]">ব্যাখ্যা: </strong>
-            {bundle.microQuiz.explanation}
-          </div>
-        )}
-      </div>
-
-      {/* Activity 2: HTML5 Drag & Drop + Accessible Reorder */}
-      <div className="glass-surface rounded-2xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#15803D]">
-              <Layers className="w-4 h-4" />
-              <span>কার্যক্রম ০২ · Drag & Drop (পাঠদান ধাপ বিন্যাস)</span>
-            </div>
-            <h3 className="text-base font-bold text-[#132219] mt-1">
-              কার্ডগুলো মাউস দিয়ে টেনে (Drag & Drop) অথবা তীর বোতাম দিয়ে ১ → ৪ ক্রমে সাজান
-            </h3>
-          </div>
-          {dragSolved && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D]">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>সঠিক বিন্যাস</span>
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-2.5">
-          {dragItems.map((item, idx) => (
-            <div
-              key={item.id}
-              draggable={!dragSolved}
-              onDragStart={() => setDragIndex(idx)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragIndex !== null && !dragSolved) {
-                  moveItem(dragIndex, idx);
-                }
-                setDragIndex(null);
-              }}
-              className={`flex items-center justify-between gap-3 p-3.5 rounded-xl transition-all ${
-                dragSolved
-                  ? 'bg-[#DCFCE7]/75 border border-[#15803D]/35'
-                  : 'glass-card-3d cursor-grab active:cursor-grabbing'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <GripVertical className="w-4 h-4 text-[#3F5247] shrink-0" />
-                <span className="w-6 h-6 rounded-lg bg-[#15803D] text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                  {toBengaliDigits(idx + 1)}
-                </span>
-                <span className="text-sm font-medium text-[#132219]">
-                  {item.label}
-                </span>
-              </div>
-
-              {!dragSolved && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => moveItem(idx, idx - 1)}
-                    aria-label="উপরে সরান"
-                    className="w-8 h-8 rounded-lg btn-3d-glass flex items-center justify-center text-[#132219] disabled:opacity-35 cursor-pointer"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === dragItems.length - 1}
-                    onClick={() => moveItem(idx, idx + 1)}
-                    aria-label="নিচে সরান"
-                    className="w-8 h-8 rounded-lg btn-3d-glass flex items-center justify-center text-[#132219] disabled:opacity-35 cursor-pointer"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        {dragError && (
-          <div className="p-3 rounded-xl bg-[#FEF2F2]/90 border border-[#FECACA] text-xs text-[#B91C1C]">
-            {dragError}
-          </div>
-        )}
-
-        {!dragSolved && (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={verifyDragDropOrder}
-              className="px-4 py-2 text-xs font-semibold btn-3d-emerald rounded-xl cursor-pointer"
-            >
-              বিন্যাস যাচাই করুন
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Activity 3: Scenario-Based Activity */}
-      <div className="glass-surface rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#15803D]">
-            <Compass className="w-4 h-4" />
-            <span>কার্যক্রম ০৩ · Scenario-Based Classroom Activity</span>
-          </div>
-          {scenarioSolved && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D]">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>সম্পন্ন</span>
-            </span>
-          )}
-        </div>
-
-        <div className="p-4 rounded-xl glass-well space-y-1.5">
-          <div className="text-xs font-semibold text-[#15803D]">
-            {bundle.scenario.context}
-          </div>
-          <p className="text-sm font-bold text-[#132219] leading-relaxed">
-            {bundle.scenario.challenge}
-          </p>
-        </div>
-
-        <div className="space-y-2.5">
-          {bundle.scenario.choices.map((ch, idx) => {
-            const isSelected = scenarioChoice === idx;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setScenarioChoice(idx);
-                  if (ch.isBest) {
-                    setScenarioSolved(true);
-                    persistProgress(quizChecked, dragSolved, true);
-                  }
-                }}
-                className={`w-full text-left p-3.5 rounded-xl text-sm transition-all cursor-pointer ${
-                  isSelected
-                    ? ch.isBest
-                      ? 'bg-[#DCFCE7]/85 border border-[#15803D] text-[#132219] font-semibold'
-                      : 'bg-[#FEF2F2]/90 border border-[#DC2626] text-[#991B1B]'
-                    : 'glass-well text-[#2C3E33] hover:bg-white/75'
-                }`}
-              >
-                {ch.text}
-              </button>
-            );
-          })}
-        </div>
-
-        {scenarioChoice !== null && (
-          <div className="p-3.5 rounded-xl glass-well text-xs sm:text-sm text-[#2C3E33] leading-relaxed">
-            <strong className="text-[#15803D]">পেডাগজিক্যাল ফিডব্যাক: </strong>
-            {bundle.scenario.choices[scenarioChoice]?.feedback}
-          </div>
-        )}
-
-        <div className="flex justify-end pt-2">
-          <button
-            type="button"
-            onClick={onNextStep}
-            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold btn-3d-emerald rounded-xl cursor-pointer"
-          >
-            <span>ধাপ ০৪: Practical Assignment-এ যান</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-    </div>
+    <InteractiveLearningLab
+      course={course}
+      savedInteractive={savedInteractive}
+      onUpdateInteractive={onUpdateInteractive}
+      onNextStep={onNextStep}
+    />
   );
 };
 
@@ -728,6 +515,7 @@ interface PracticalAssignmentStepProps {
   course: Course;
   teacherName: string;
   savedSubmission?: PracticalAssignmentSubmission;
+  cloudSubmission?: AssignmentSubmissionRecord;
   onSubmitAssignment: (submission: PracticalAssignmentSubmission) => void;
   onNextStep: () => void;
 }
@@ -736,6 +524,7 @@ export const PracticalAssignmentStepView: React.FC<PracticalAssignmentStepProps>
   course,
   teacherName,
   savedSubmission,
+  cloudSubmission,
   onSubmitAssignment,
   onNextStep
 }) => {
@@ -975,6 +764,45 @@ export const PracticalAssignmentStepView: React.FC<PracticalAssignmentStepProps>
           </div>
         )}
 
+        {cloudSubmission && (
+          <div
+            className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+              cloudSubmission.status === 'approved'
+                ? 'bg-[#ECF2ED]/90 border-[#15803D]/35 text-[#14532D]'
+                : cloudSubmission.status === 'needs_revision'
+                ? 'bg-[#FEF2F2]/90 border-[#FECACA] text-[#B91C1C]'
+                : 'bg-amber-50/90 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+              <span>
+                মেন্টর মূল্যায়ন:{' '}
+                {cloudSubmission.status === 'approved'
+                  ? 'অনুমোদিত'
+                  : cloudSubmission.status === 'needs_revision'
+                  ? 'সংশোধন প্রয়োজন'
+                  : 'মূল্যায়নের অপেক্ষায়'}
+              </span>
+              {cloudSubmission.status !== 'submitted' && (
+                <span className="font-mono tabular-nums">
+                  স্কোর: {toBengaliDigits(cloudSubmission.mentorScore)}/১০০
+                </span>
+              )}
+            </div>
+            {cloudSubmission.mentorFeedback && (
+              <p className="leading-relaxed">
+                <strong>মন্তব্য:</strong> {cloudSubmission.mentorFeedback}
+              </p>
+            )}
+            {cloudSubmission.reviewedByName && (
+              <div className="text-[11px] opacity-85">
+                পর্যালোচক: {cloudSubmission.reviewedByName}
+                {cloudSubmission.reviewedAt ? ` · ${cloudSubmission.reviewedAt}` : ''}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <button
             type="button"
@@ -1122,7 +950,7 @@ export const CertificationStepView: React.FC<CertificationStepProps> = ({
               ? `${toBengaliDigits(quizResult.score)}/${toBengaliDigits(quizResult.total)} সঠিক · ${
                   quizResult.passed ? 'উত্তীর্ণ' : '৬০% প্রয়োজন'
                 }`
-              : '৫ প্রশ্নের চূড়ান্ত মূল্যায়ন কুইজ'}
+              : '১০ প্রশ্নের র্যান্ডম চূড়ান্ত মূল্যায়ন কুইজ'}
           </div>
         </div>
 

@@ -940,7 +940,7 @@ export const CPD_DEADLINES: CpdDeadline[] = [
     courseTitle: 'TPACK ফ্রেমওয়ার্ক ও ডিজিটাল শিক্ষণ দক্ষতা',
     cpdCreditsLabel: '১২ CPD ঘণ্টা সনদ',
     requirementSummary:
-      'কমপক্ষে ৬০% (৩/৫) নম্বর পেয়ে মূল্যায়ন কুইজে উত্তীর্ণ হয়ে ডিজিটাল CPD সার্টিফিকেট আনলক করুন।',
+      'কমপক্ষে ৬০% (৬/১০) নম্বর পেয়ে মূল্যায়ন কুইজে উত্তীর্ণ হয়ে ডিজিটাল CPD সার্টিফিকেট আনলক করুন।',
     targetTab: 'quiz',
     ctaLabel: 'মূল্যায়ন কুইজ দিন'
   },

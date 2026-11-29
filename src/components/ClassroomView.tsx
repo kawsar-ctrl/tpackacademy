@@ -14,6 +14,7 @@ import {
   PlayCircle
 } from 'lucide-react';
 import {
+  AssignmentSubmissionRecord,
   CertificationPathwayProgress,
   Course,
   DiscussionPost,
@@ -26,6 +27,7 @@ import {
   PracticalAssignmentSubmission,
   PreAssessmentResult,
   QuizResult,
+  StoredLessonVideoCheckpoint,
   VoiceReflectionMeta
 } from '../types/lms';
 import { InteractiveVideoPlayer } from './InteractiveVideoPlayer';
@@ -44,6 +46,7 @@ import {
   toBengaliDigits
 } from '../utils/lmsHelpers';
 import { computeCoursePathwayStatus } from '../utils/pathwayHelpers';
+import { getDetailedCourseSpec } from '../data/courseDetailsCatalog';
 
 interface ClassroomViewProps {
   course: Course;
@@ -59,6 +62,8 @@ interface ClassroomViewProps {
   helpfulDiscussionIds: string[];
   quizResult?: QuizResult;
   pathwayProgress: CertificationPathwayProgress;
+  cloudAssignmentsByCourse?: Record<string, AssignmentSubmissionRecord>;
+  videoCheckpoints?: Record<string, StoredLessonVideoCheckpoint>;
   achievements: EvaluatedAchievement[];
   initialPathwayStep?: PathwayStepId;
   canPlayVideos?: boolean;
@@ -68,6 +73,10 @@ interface ClassroomViewProps {
   onSavePreAssessment: (result: PreAssessmentResult) => void;
   onUpdateInteractive: (result: InteractiveLearningResult) => void;
   onSubmitAssignment: (submission: PracticalAssignmentSubmission) => void;
+  onVideoStateChange?: (
+    lessonId: string,
+    state: StoredLessonVideoCheckpoint
+  ) => void;
   onSelectLesson: (lessonId: string) => void;
   onToggleLessonComplete: (lessonId: string) => void;
   onMarkMaterialRead: (materialId: string) => void;
@@ -92,6 +101,7 @@ interface ClassroomViewProps {
   onGoToQuiz: () => void;
   onGoToCertificate: () => void;
   onOpenUpgradeModal?: () => void;
+  onInspectCourseDetails?: () => void;
 }
 
 export const ClassroomView: React.FC<ClassroomViewProps> = ({
@@ -108,6 +118,8 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   helpfulDiscussionIds,
   quizResult,
   pathwayProgress,
+  cloudAssignmentsByCourse,
+  videoCheckpoints,
   achievements,
   initialPathwayStep,
   canPlayVideos = true,
@@ -117,6 +129,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   onSavePreAssessment,
   onUpdateInteractive,
   onSubmitAssignment,
+  onVideoStateChange,
   onSelectLesson,
   onToggleLessonComplete,
   onMarkMaterialRead,
@@ -130,10 +143,14 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
   onBackToCatalog,
   onGoToQuiz,
   onGoToCertificate,
-  onOpenUpgradeModal
+  onOpenUpgradeModal,
+  onInspectCourseDetails
 }) => {
-  const [contentTab, setContentTab] = useState<'overview' | 'checklist' | 'notebook'>('overview');
+  const [contentTab, setContentTab] = useState<
+    'overview' | 'checklist' | 'syllabus' | 'notebook'
+  >('overview');
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const detailedSpec = useMemo(() => getDetailedCourseSpec(course), [course]);
   const [activeStep, setActiveStep] = useState<PathwayStepId>(() => {
     if (initialPathwayStep) return initialPathwayStep;
     return pathwayProgress.preAssessments[course.id]
@@ -163,8 +180,57 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
     );
   }, [course, completedLessonIds, quizResult, pathwayProgress]);
 
+  const [lockedLessonHint, setLockedLessonHint] = useState<string | null>(null);
+
+  const unlockedMask = useMemo(
+    () =>
+      course.lessons.map(
+        (_, idx) =>
+          idx === 0 ||
+          completedLessonIds.includes(course.lessons[idx - 1].id)
+      ),
+    [course.lessons, completedLessonIds]
+  );
+
+  const furthestUnlockedIndex = useMemo(() => {
+    let idx = 0;
+    for (let i = 0; i < unlockedMask.length; i += 1) {
+      if (unlockedMask[i]) idx = i;
+    }
+    return idx;
+  }, [unlockedMask]);
+
+  const requestedLessonIndex = course.lessons.findIndex(
+    (l) => l.id === activeLessonId
+  );
+  const activeLessonIndex =
+    requestedLessonIndex >= 0 && unlockedMask[requestedLessonIndex]
+      ? requestedLessonIndex
+      : furthestUnlockedIndex;
+
   const activeLesson =
-    course.lessons.find((l) => l.id === activeLessonId) ?? course.lessons[0];
+    course.lessons[activeLessonIndex] ?? course.lessons[0];
+  const nextLesson =
+    activeLessonIndex + 1 < course.lessons.length
+      ? course.lessons[activeLessonIndex + 1]
+      : undefined;
+
+  useEffect(() => {
+    setLockedLessonHint(null);
+  }, [course.id, activeLesson?.id]);
+
+  const handleSelectLesson = (lessonId: string) => {
+    const idx = course.lessons.findIndex((l) => l.id === lessonId);
+    if (idx > 0 && !unlockedMask[idx]) {
+      const prevLesson = course.lessons[idx - 1];
+      setLockedLessonHint(
+        `পরবর্তী মডিউলে যেতে আগে "${prevLesson.number}: ${prevLesson.title}" সম্পন্ন করুন।`
+      );
+      return;
+    }
+    setLockedLessonHint(null);
+    onSelectLesson(lessonId);
+  };
 
   const completedInCourse = course.lessons.filter((l) =>
     completedLessonIds.includes(l.id)
@@ -212,7 +278,17 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onInspectCourseDetails && (
+            <button
+              type="button"
+              onClick={onInspectCourseDetails}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#132219] btn-3d-glass rounded-xl whitespace-nowrap shrink-0 min-h-[42px] cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 text-[#15803D]" />
+              <span>বিস্তারিত সিলেবাস</span>
+            </button>
+          )}
           {quizResult?.passed ? (
             <button
               type="button"
@@ -285,6 +361,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
           course={course}
           teacherName={teacherName}
           savedSubmission={pathwayProgress.assignments[course.id]}
+          cloudSubmission={cloudAssignmentsByCourse?.[course.id]}
           onSubmitAssignment={onSubmitAssignment}
           onNextStep={() => setActiveStep('certification')}
         />
@@ -355,8 +432,17 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
 
             {canPlayVideos ? (
               <InteractiveVideoPlayer
+                course={course}
                 lesson={activeLesson}
                 isCompleted={isLessonDone}
+                nextLessonTitle={nextLesson?.title}
+                cloudVideoState={videoCheckpoints?.[activeLesson.id]}
+                onVideoStateChange={onVideoStateChange}
+                onGoToNextLesson={
+                  nextLesson && isLessonDone
+                    ? () => handleSelectLesson(nextLesson.id)
+                    : undefined
+                }
                 onToggleComplete={() => onToggleLessonComplete(activeLesson.id)}
                 onStudySecondsTick={onStudySecondsTick}
               />
@@ -465,6 +551,17 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 }`}
               >
                 শ্রেণিকক্ষ প্রস্তুতি চেকলিস্ট ({toBengaliDigits(activeLesson.material.actionChecklist.length)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setContentTab('syllabus')}
+                className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  contentTab === 'syllabus'
+                    ? 'bg-white/95 text-[#132219] shadow-sm font-semibold border border-white'
+                    : 'text-[#3F5247] hover:text-[#132219] hover:bg-white/40'
+                }`}
+              >
+                কোর্স সিলেবাস ও কেস স্টাডি
               </button>
               <button
                 type="button"
@@ -582,6 +679,101 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                   })}
                 </div>
               </div>
+            ) : contentTab === 'syllabus' ? (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl glass-well text-xs">
+                  <div>
+                    <div className="text-[#3F5247]">উপযোগী অংশগ্রহণকারী</div>
+                    <div className="font-semibold text-[#132219] mt-0.5 leading-snug">
+                      {detailedSpec.targetAudience}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#3F5247]">পূর্বপ্রস্তুতি ও শিক্ষণ পদ্ধতি</div>
+                    <div className="font-semibold text-[#132219] mt-0.5 leading-snug">
+                      {detailedSpec.prerequisites} · {detailedSpec.studyMode}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold text-[#132219]">
+                    কোর্সের অর্জিতব্য দক্ষতা (Learning Outcomes)
+                  </h3>
+                  <ul className="space-y-2">
+                    {detailedSpec.learningOutcomes.map((out, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2.5 text-sm text-[#2C3E33] leading-relaxed"
+                      >
+                        <span className="font-mono tabular-nums text-xs font-semibold text-[#15803D] mt-0.5 shrink-0">
+                          ০{toBengaliDigits(idx + 1)}.
+                        </span>
+                        <span>{out}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl glass-well space-y-2">
+                    <div className="text-xs font-bold text-[#132219]">
+                      মূল ফ্রেমওয়ার্ক ও মডেলসমূহ
+                    </div>
+                    <ul className="space-y-1 text-xs text-[#2C3E33]">
+                      {detailedSpec.coreFrameworks.map((fw, idx) => (
+                        <li key={idx}>• {fw}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="p-4 rounded-xl glass-well space-y-2">
+                    <div className="text-xs font-bold text-[#132219]">
+                      বাস্তব আউটপুট (Deliverables)
+                    </div>
+                    <ul className="space-y-1 text-xs text-[#2C3E33]">
+                      {detailedSpec.practicalDeliverables.map((del, idx) => (
+                        <li key={idx}>✓ {del}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#DCFCE7]/45 border border-[#15803D]/20 space-y-1.5">
+                  <div className="text-xs font-semibold text-[#15803D]">
+                    বাস্তব শ্রেণিকক্ষ কেস স্টাডি: {detailedSpec.classroomCaseStudy.title}
+                  </div>
+                  <p className="text-xs text-[#3F5247] leading-relaxed">
+                    <strong>প্রেক্ষাপট:</strong> {detailedSpec.classroomCaseStudy.scenario}
+                  </p>
+                  <p className="text-xs text-[#132219] leading-relaxed">
+                    <strong>ফলাফল:</strong> {detailedSpec.classroomCaseStudy.solutionImpact}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-[#132219]">
+                    ৫-ধাপের মূল্যায়ন ও CPD নম্বর বণ্টন
+                  </div>
+                  <div className="divide-y divide-white/75 rounded-xl glass-well px-4">
+                    {detailedSpec.assessmentBreakdown.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#132219]">
+                            {item.component}
+                          </div>
+                          <div className="text-[#3F5247]">{item.criteria}</div>
+                        </div>
+                        <span className="font-mono tabular-nums font-bold text-[#15803D] shrink-0">
+                          {item.weight}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
             ) : (
               <PersonalNotebookPanel
                 course={course}
@@ -591,7 +783,7 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                 allLessonNotes={lessonNotes}
                 onSaveNote={onSaveLessonNote}
                 onDeleteNote={onDeleteLessonNote}
-                onSelectLesson={onSelectLesson}
+                onSelectLesson={handleSelectLesson}
               />
             )}
           </div>
@@ -639,21 +831,39 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
               />
             </div>
 
+            <div className="text-[11px] text-[#3F5247] leading-relaxed">
+              ধারাবাহিক নিয়ম: একটি মডিউলের ভিডিও ও ২টি পপ-আপ কুইজ সম্পন্ন করলে পরের মডিউল আনলক হবে।
+            </div>
+
+            {lockedLessonHint && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-amber-50/95 border border-amber-300/80 text-xs font-medium text-amber-900 flex items-start gap-2"
+              >
+                <Lock className="w-3.5 h-3.5 text-[#B45309] shrink-0 mt-0.5" />
+                <span>{lockedLessonHint}</span>
+              </div>
+            )}
+
             {/* Lesson List */}
             <div className="divide-y divide-white/70">
-              {course.lessons.map((lesson) => {
+              {course.lessons.map((lesson, idx) => {
                 const isSelected = lesson.id === activeLesson.id;
                 const done = completedLessonIds.includes(lesson.id);
+                const isUnlocked = unlockedMask[idx] ?? true;
                 const hasNote = hasLessonNoteContent(lessonNotes[lesson.id]);
                 return (
                   <button
                     key={lesson.id}
                     type="button"
-                    onClick={() => onSelectLesson(lesson.id)}
+                    aria-disabled={!isUnlocked}
+                    onClick={() => handleSelectLesson(lesson.id)}
                     className={`w-full text-left py-3.5 px-3 -mx-3 rounded-xl flex items-start gap-3 transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-white/85 shadow-xs ring-1 ring-[#15803D]/25'
-                        : 'hover:bg-white/50'
+                      !isUnlocked
+                        ? 'opacity-70 hover:bg-amber-50/40'
+                        : isSelected
+                          ? 'bg-white/85 shadow-xs ring-1 ring-[#15803D]/25'
+                          : 'hover:bg-white/50'
                     }`}
                   >
                     <div className="mt-0.5 shrink-0">
@@ -661,6 +871,11 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                         <CheckCircle2
                           className="w-4 h-4 text-[#15803D]"
                           aria-label="সম্পন্ন"
+                        />
+                      ) : !isUnlocked ? (
+                        <Lock
+                          className="w-4 h-4 text-[#B45309]"
+                          aria-label="লক করা"
                         />
                       ) : (
                         <PlayCircle
@@ -689,13 +904,20 @@ export const ClassroomView: React.FC<ClassroomViewProps> = ({
                       </div>
                       <div
                         className={`text-sm leading-snug ${
-                          isSelected
-                            ? 'font-semibold text-[#132219]'
-                            : 'font-medium text-[#2C3E33]'
+                          !isUnlocked
+                            ? 'font-medium text-[#3F5247]'
+                            : isSelected
+                              ? 'font-semibold text-[#132219]'
+                              : 'font-medium text-[#2C3E33]'
                         }`}
                       >
                         {lesson.title}
                       </div>
+                      {!isUnlocked && (
+                        <div className="text-[11px] font-medium text-[#B45309]">
+                          আগের মডিউল সম্পন্ন হলে আনলক হবে
+                        </div>
+                      )}
                     </div>
                   </button>
                 );

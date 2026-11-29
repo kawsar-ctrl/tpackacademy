@@ -19,13 +19,14 @@ import {
 import {
   COURSES,
   CPD_DEADLINES,
-  HERO_IMAGE_PATH,
   TRAINING_SESSIONS
 } from './data/coursesData';
 import { evaluateAchievements } from './data/achievementsData';
 import {
   AccessControlConfig,
   AdminRoleRecord,
+  AssignmentReviewStatus,
+  AssignmentSubmissionRecord,
   CertificationPathwayProgress,
   Course,
   CourseCategory,
@@ -34,6 +35,9 @@ import {
   DiscussionPostType,
   DiscussionReply,
   EvaluatedAchievement,
+  InstitutionMemberRecord,
+  InstitutionRecord,
+  InstitutionSeatPlan,
   InteractiveLearningResult,
   LearnerProgress,
   ModuleLayoutConfig,
@@ -44,6 +48,7 @@ import {
   PracticalAssignmentSubmission,
   PreAssessmentResult,
   QuizResult,
+  StoredLessonVideoCheckpoint,
   UploadedMaterialItem,
   UserAccessRecord,
   VoiceReflectionMeta
@@ -53,14 +58,19 @@ import {
   auth,
   createInitialProgressDoc,
   createInitialUserAndProgress,
+  createInstitutionWorkspace,
   db,
   deleteCloudCourse,
   deleteCloudMaterial,
   ensureInitialUserAccess,
   grantModuleManagerRole,
   handleFirestoreError,
+  headTeacherToggleMemberSeat,
   isSuperAdminUser,
+  joinInstitutionByCode,
   OperationType,
+  publishVerifiedCertificate,
+  reviewCloudAssignment,
   reviewPaymentRequestAndGrantPro,
   revokeModuleManagerRole,
   saveCloudAccessControl,
@@ -68,12 +78,15 @@ import {
   saveCloudMaterial,
   saveCloudModuleLayout,
   signOutAccount,
+  submitCloudAssignment,
   submitPaymentRequest,
+  superAdminUpdateInstitutionPlan,
   updateCloudLearnerProgress,
-  updateCloudUserProfile
+  updateCloudUserProfile,
+  updateInstitutionMemberMetrics
 } from './firebase';
 import { TopBar } from './components/TopBar';
-import { EcoImage } from './components/EcoImage';
+import { HeroImageSlider } from './components/HeroImageSlider';
 import { ClassroomView } from './components/ClassroomView';
 import { MaterialsLibraryView } from './components/MaterialsLibraryView';
 import { QuizCenterView } from './components/QuizCenterView';
@@ -83,6 +96,10 @@ import { LearningDashboard } from './components/LearningDashboard';
 import { DailyPedagogyTip } from './components/DailyPedagogyTip';
 import { TeacherLeaderboard } from './components/TeacherLeaderboard';
 import { CertificateStudioView } from './components/CertificateStudioView';
+import { CertificateVerifyView } from './components/CertificateVerifyView';
+import { InstitutionDashboardView } from './components/InstitutionDashboardView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ProfileModal } from './components/ProfileModal';
 import { LoginPanelModal, InlineLoginPanel } from './components/LoginPanel';
 import { AccessUpgradeModal } from './components/AccessUpgradeModal';
@@ -93,6 +110,7 @@ import { AcademyShowcaseSection } from './components/AcademyShowcaseSection';
 import { SmartPdFrameworkSection } from './components/SmartPdFrameworkSection';
 import { TeacherTrainingCalendarView } from './components/TeacherTrainingCalendarView';
 import { AdminPanelView } from './components/AdminPanelView';
+import { CourseDetailsModal } from './components/CourseDetailsModal';
 import {
   getAcademyLabel,
   normalizeCourseCategory
@@ -109,9 +127,11 @@ import {
 } from './utils/accessHelpers';
 import { deleteVoiceClipBlobs } from './utils/audioStorage';
 import { EMPTY_PATHWAY_PROGRESS } from './utils/pathwayHelpers';
+import { clearQuizRetryLock } from './utils/quizRetryPolicy';
 
 const STORAGE_KEY = 'tpack-academy-lms-v1';
 const PATHWAY_STORAGE_KEY = 'tpack-certification-pathway-v1';
+const STUDY_REVIEW_STORAGE_KEY = 'tpack-study-review-ts-v1';
 const CUSTOM_COURSES_STORAGE_KEY = 'tpack-custom-courses-v1';
 const MODULE_LAYOUT_STORAGE_KEY = 'tpack-module-layout-v1';
 const UPLOADED_MATERIALS_STORAGE_KEY = 'tpack-uploaded-materials-v1';
@@ -400,13 +420,15 @@ function parseCloudPaymentRequestDoc(
         ? data.paymentMethod
         : 'bKash';
   const method: PaymentMethodType =
-    rawMethod === 'Nagad' || rawMethod === 'nagad'
-      ? 'Nagad'
-      : rawMethod === 'Rocket' || rawMethod === 'rocket'
-        ? 'Rocket'
-        : rawMethod === 'Bank' || rawMethod === 'bank'
-          ? 'Bank'
-          : 'bKash';
+    rawMethod === 'OnlineGateway'
+      ? 'OnlineGateway'
+      : rawMethod === 'Nagad' || rawMethod === 'nagad'
+        ? 'Nagad'
+        : rawMethod === 'Rocket' || rawMethod === 'rocket'
+          ? 'Rocket'
+          : rawMethod === 'Bank' || rawMethod === 'bank'
+            ? 'Bank'
+            : 'bKash';
   const status =
     data.status === 'approved' || data.status === 'rejected'
       ? data.status
@@ -430,9 +452,133 @@ function parseCloudPaymentRequestDoc(
     reviewedByUid:
       typeof data.reviewedByUid === 'string' ? data.reviewedByUid : '',
     reviewNote: typeof data.reviewNote === 'string' ? data.reviewNote : '',
+    gatewayProvider:
+      typeof data.gatewayProvider === 'string' ? data.gatewayProvider : undefined,
+    gatewayReference:
+      typeof data.gatewayReference === 'string' ? data.gatewayReference : undefined,
+    gatewaySignature:
+      typeof data.gatewaySignature === 'string' ? data.gatewaySignature : undefined,
     createdAtMs: extractTimestampMs(data.createdAt ?? data.createdAtMs, Date.now()),
     updatedAtMs: extractTimestampMs(data.updatedAt ?? data.updatedAtMs, Date.now())
   };
+}
+
+function parseCloudAssignmentDoc(
+  docId: string,
+  data: Record<string, unknown>
+): AssignmentSubmissionRecord {
+  const status: AssignmentReviewStatus =
+    data.status === 'approved' || data.status === 'needs_revision'
+      ? data.status
+      : 'submitted';
+  const artifactType =
+    data.artifactType === 'worksheet' || data.artifactType === 'digital-content'
+      ? data.artifactType
+      : 'lesson-plan';
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : docId,
+    userId: typeof data.userId === 'string' ? data.userId : '',
+    userName: typeof data.userName === 'string' ? data.userName : 'শিক্ষক',
+    userEmail: typeof data.userEmail === 'string' ? data.userEmail : '',
+    schoolName: typeof data.schoolName === 'string' ? data.schoolName : '',
+    courseId: typeof data.courseId === 'string' ? data.courseId : '',
+    courseTitle: typeof data.courseTitle === 'string' ? data.courseTitle : '',
+    artifactType,
+    title: typeof data.title === 'string' ? data.title : 'অ্যাসাইনমেন্ট',
+    gradeAndDuration:
+      typeof data.gradeAndDuration === 'string' ? data.gradeAndDuration : '',
+    learningObjective:
+      typeof data.learningObjective === 'string' ? data.learningObjective : '',
+    activitiesAndMaterials:
+      typeof data.activitiesAndMaterials === 'string'
+        ? data.activitiesAndMaterials
+        : '',
+    assessmentMethod:
+      typeof data.assessmentMethod === 'string' ? data.assessmentMethod : '',
+    attachmentName:
+      typeof data.attachmentName === 'string' ? data.attachmentName : '',
+    submittedAt: typeof data.submittedAt === 'string' ? data.submittedAt : '',
+    status,
+    mentorScore: typeof data.mentorScore === 'number' ? data.mentorScore : 0,
+    mentorFeedback:
+      typeof data.mentorFeedback === 'string' ? data.mentorFeedback : '',
+    reviewedByUid:
+      typeof data.reviewedByUid === 'string' ? data.reviewedByUid : '',
+    reviewedByName:
+      typeof data.reviewedByName === 'string' ? data.reviewedByName : '',
+    reviewedAt: typeof data.reviewedAt === 'string' ? data.reviewedAt : '',
+    createdAtMs: extractTimestampMs(data.createdAt ?? data.createdAtMs, Date.now()),
+    updatedAtMs: extractTimestampMs(data.updatedAt ?? data.updatedAtMs, Date.now())
+  };
+}
+
+function parseCloudInstitutionDoc(
+  docId: string,
+  data: Record<string, unknown>
+): InstitutionRecord {
+  const seatPlan: InstitutionSeatPlan =
+    data.seatPlan === 'pro_school' ? 'pro_school' : 'standard';
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : docId,
+    name: typeof data.name === 'string' ? data.name : 'বিদ্যালয়',
+    eiinOrCode: typeof data.eiinOrCode === 'string' ? data.eiinOrCode : '',
+    district: typeof data.district === 'string' ? data.district : '',
+    joinCode: typeof data.joinCode === 'string' ? data.joinCode : '',
+    headTeacherUid:
+      typeof data.headTeacherUid === 'string' ? data.headTeacherUid : '',
+    headTeacherName:
+      typeof data.headTeacherName === 'string' ? data.headTeacherName : '',
+    headTeacherEmail:
+      typeof data.headTeacherEmail === 'string' ? data.headTeacherEmail : '',
+    seatPlan,
+    maxSeats: typeof data.maxSeats === 'number' ? data.maxSeats : 30,
+    createdAtMs: extractTimestampMs(data.createdAt ?? data.createdAtMs, Date.now()),
+    updatedAtMs: extractTimestampMs(data.updatedAt ?? data.updatedAtMs, Date.now())
+  };
+}
+
+function parseCloudInstitutionMemberDoc(
+  docId: string,
+  data: Record<string, unknown>
+): InstitutionMemberRecord {
+  return {
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : docId,
+    institutionId:
+      typeof data.institutionId === 'string' ? data.institutionId : '',
+    displayName:
+      typeof data.displayName === 'string' ? data.displayName : 'শিক্ষক',
+    designation:
+      typeof data.designation === 'string' ? data.designation : '',
+    role: data.role === 'head_teacher' ? 'head_teacher' : 'teacher',
+    seatStatus: data.seatStatus === 'revoked' ? 'revoked' : 'active',
+    completedLessonsCount:
+      typeof data.completedLessonsCount === 'number'
+        ? data.completedLessonsCount
+        : 0,
+    totalStudyMinutes:
+      typeof data.totalStudyMinutes === 'number' ? data.totalStudyMinutes : 0,
+    passedQuizzesCount:
+      typeof data.passedQuizzesCount === 'number' ? data.passedQuizzesCount : 0,
+    avgQuizPercentage:
+      typeof data.avgQuizPercentage === 'number' ? data.avgQuizPercentage : 0,
+    certificatesCount:
+      typeof data.certificatesCount === 'number' ? data.certificatesCount : 0,
+    lastActiveAtMs: extractTimestampMs(
+      data.lastActiveAtMs ?? data.updatedAt,
+      Date.now()
+    ),
+    createdAtMs: extractTimestampMs(data.createdAt ?? data.createdAtMs, Date.now()),
+    updatedAtMs: extractTimestampMs(data.updatedAt ?? data.updatedAtMs, Date.now())
+  };
+}
+
+function getInitialVerifyCertId(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('verifyCert') ?? '').trim();
+  } catch {
+    return '';
+  }
 }
 
 const DEFAULT_PROGRESS: LearnerProgress = {
@@ -449,7 +595,10 @@ const DEFAULT_PROGRESS: LearnerProgress = {
   activityCountByDate: {},
   customDiscussionPosts: [],
   customDiscussionReplies: {},
-  helpfulDiscussionIds: []
+  helpfulDiscussionIds: [],
+  pathwayProgress: EMPTY_PATHWAY_PROGRESS,
+  videoCheckpoints: {},
+  institutionId: ''
 };
 
 function loadProgress(): LearnerProgress {
@@ -512,7 +661,17 @@ function loadProgress(): LearnerProgress {
           : {},
       helpfulDiscussionIds: Array.isArray(parsed.helpfulDiscussionIds)
         ? parsed.helpfulDiscussionIds
-        : []
+        : [],
+      pathwayProgress:
+        parsed.pathwayProgress && typeof parsed.pathwayProgress === 'object'
+          ? parsed.pathwayProgress
+          : EMPTY_PATHWAY_PROGRESS,
+      videoCheckpoints:
+        parsed.videoCheckpoints && typeof parsed.videoCheckpoints === 'object'
+          ? parsed.videoCheckpoints
+          : {},
+      institutionId:
+        typeof parsed.institutionId === 'string' ? parsed.institutionId : ''
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -537,12 +696,20 @@ function buildProgressSnapshotKey(p: LearnerProgress): string {
     lessonNotes: p.lessonNotes ?? {},
     studySecondsByDate: p.studySecondsByDate ?? {},
     activityCountByDate: p.activityCountByDate ?? {},
-    helpfulDiscussionIds: [...(p.helpfulDiscussionIds ?? [])].sort()
+    helpfulDiscussionIds: [...(p.helpfulDiscussionIds ?? [])].sort(),
+    pathwayProgress: p.pathwayProgress ?? EMPTY_PATHWAY_PROGRESS,
+    videoCheckpoints: p.videoCheckpoints ?? {},
+    institutionId: p.institutionId ?? ''
   });
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('courses');
+  const [verifyCertIdParam, setVerifyCertIdParam] = useState<string>(
+    getInitialVerifyCertId
+  );
+  const [activeTab, setActiveTab] = useState<NavTab>(() =>
+    getInitialVerifyCertId() ? 'verify-cert' : 'courses'
+  );
   const [activeCourseId, setActiveCourseId] = useState<string>(COURSES[0].id);
   const [activeLessonId, setActiveLessonId] = useState<string>(
     COURSES[0].lessons[0].id
@@ -555,6 +722,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [inspectedCourse, setInspectedCourse] = useState<Course | null>(null);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [cloudError, setCloudError] = useState<Error | null>(null);
@@ -584,6 +752,36 @@ export default function App() {
     PaymentRequestRecord[]
   >([]);
   const [allAdminRoles, setAllAdminRoles] = useState<AdminRoleRecord[]>([]);
+  const [userAssignmentSubmissions, setUserAssignmentSubmissions] = useState<
+    AssignmentSubmissionRecord[]
+  >([]);
+  const [allAssignmentSubmissions, setAllAssignmentSubmissions] = useState<
+    AssignmentSubmissionRecord[]
+  >([]);
+  const [currentInstitution, setCurrentInstitution] =
+    useState<InstitutionRecord | null>(null);
+  const [institutionMembers, setInstitutionMembers] = useState<
+    InstitutionMemberRecord[]
+  >([]);
+  const [allInstitutions, setAllInstitutions] = useState<InstitutionRecord[]>(
+    []
+  );
+  const [studyReviewTimestamps, setStudyReviewTimestamps] = useState<
+    Record<string, number>
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem(STUDY_REVIEW_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return parsed as Record<string, number>;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return {};
+  });
   const [unlockedToast, setUnlockedToast] =
     useState<EvaluatedAchievement | null>(null);
   const prevUnlockedRef = useRef<Set<string> | null>(null);
@@ -609,6 +807,13 @@ export default function App() {
   const isSuperAdmin = useMemo(() => isSuperAdminUser(authUser), [authUser]);
   const canManageModules = isSuperAdmin || isDelegatedModuleManager;
 
+  const institutionSeatProActive = useMemo(() => {
+    if (!authUser || !currentInstitution) return false;
+    if (currentInstitution.seatPlan !== 'pro_school') return false;
+    const myMember = institutionMembers.find((m) => m.uid === authUser.uid);
+    return myMember?.seatStatus === 'active';
+  }, [authUser, currentInstitution, institutionMembers]);
+
   const effectiveAccess = useMemo(
     () =>
       computeEffectiveAccess({
@@ -616,9 +821,17 @@ export default function App() {
         isSuperAdmin,
         isDelegatedModuleManager,
         userAccess,
-        accessConfig
+        accessConfig,
+        institutionSeatProActive
       }),
-    [authUser, isSuperAdmin, isDelegatedModuleManager, userAccess, accessConfig]
+    [
+      authUser,
+      isSuperAdmin,
+      isDelegatedModuleManager,
+      userAccess,
+      accessConfig,
+      institutionSeatProActive
+    ]
   );
 
   const builtInIds = useMemo(
@@ -717,6 +930,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [pathwayProgress]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STUDY_REVIEW_STORAGE_KEY,
+        JSON.stringify(studyReviewTimestamps)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [studyReviewTimestamps]);
 
   useEffect(() => {
     try {
@@ -1192,6 +1416,23 @@ export default function App() {
 
               if (!progSnap.metadata.hasPendingWrites) {
                 const data = progSnap.data();
+                const incomingPathway =
+                  data.pathwayProgress && typeof data.pathwayProgress === 'object'
+                    ? (data.pathwayProgress as CertificationPathwayProgress)
+                    : null;
+                const incomingVideoCheckpoints =
+                  data.videoCheckpoints &&
+                  typeof data.videoCheckpoints === 'object'
+                    ? (data.videoCheckpoints as Record<
+                        string,
+                        StoredLessonVideoCheckpoint
+                      >)
+                    : {};
+                const incomingInstitutionId =
+                  typeof data.institutionId === 'string'
+                    ? data.institutionId
+                    : '';
+
                 const nextFields = {
                   completedLessonIds: Array.isArray(data.completedLessonIds)
                     ? (data.completedLessonIds as string[])
@@ -1227,7 +1468,10 @@ export default function App() {
                       : {},
                   helpfulDiscussionIds: Array.isArray(data.helpfulDiscussionIds)
                     ? (data.helpfulDiscussionIds as string[])
-                    : []
+                    : [],
+                  pathwayProgress: incomingPathway ?? EMPTY_PATHWAY_PROGRESS,
+                  videoCheckpoints: incomingVideoCheckpoints,
+                  institutionId: incomingInstitutionId
                 };
 
                 const incomingProgKey = JSON.stringify({
@@ -1243,7 +1487,10 @@ export default function App() {
                   activityCountByDate: nextFields.activityCountByDate,
                   helpfulDiscussionIds: [
                     ...nextFields.helpfulDiscussionIds
-                  ].sort()
+                  ].sort(),
+                  pathwayProgress: nextFields.pathwayProgress,
+                  videoCheckpoints: nextFields.videoCheckpoints,
+                  institutionId: nextFields.institutionId
                 });
 
                 if (incomingProgKey !== lastSyncedProgressJsonRef.current) {
@@ -1252,6 +1499,13 @@ export default function App() {
                     ...prev,
                     ...nextFields
                   }));
+                  if (incomingPathway) {
+                    setPathwayProgress({
+                      preAssessments: incomingPathway.preAssessments ?? {},
+                      interactiveResults: incomingPathway.interactiveResults ?? {},
+                      assignments: incomingPathway.assignments ?? {}
+                    });
+                  }
                 }
               }
 
@@ -1336,6 +1590,220 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [authUser, progress]);
+
+  // Subscribe to cloud assignments (user's own + mentor review queue) & institutions
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified) {
+      setUserAssignmentSubmissions([]);
+      setAllAssignmentSubmissions([]);
+      setAllInstitutions([]);
+      return;
+    }
+
+    let cancelled = false;
+    const uid = authUser.uid;
+
+    const unsubOwnAssignments = onSnapshot(
+      query(collection(db, 'assignmentSubmissions'), where('userId', '==', uid)),
+      (snap) => {
+        if (cancelled) return;
+        setUserAssignmentSubmissions(
+          snap.docs.map((d) =>
+            parseCloudAssignmentDoc(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'assignmentSubmissions');
+        } catch (err) {
+          if (!cancelled) {
+            setCloudError(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      }
+    );
+
+    let unsubAllAssignments: (() => void) | null = null;
+    if (canManageModules) {
+      unsubAllAssignments = onSnapshot(
+        collection(db, 'assignmentSubmissions'),
+        (snap) => {
+          if (cancelled) return;
+          setAllAssignmentSubmissions(
+            snap.docs.map((d) =>
+              parseCloudAssignmentDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          );
+        },
+        (error) => {
+          try {
+            handleFirestoreError(
+              error,
+              OperationType.LIST,
+              'assignmentSubmissions'
+            );
+          } catch (err) {
+            if (!cancelled) {
+              setCloudError(err instanceof Error ? err : new Error(String(err)));
+            }
+          }
+        }
+      );
+    }
+
+    let unsubAllInstitutions: (() => void) | null = null;
+    if (isSuperAdmin) {
+      unsubAllInstitutions = onSnapshot(
+        collection(db, 'institutions'),
+        (snap) => {
+          if (cancelled) return;
+          setAllInstitutions(
+            snap.docs.map((d) =>
+              parseCloudInstitutionDoc(d.id, d.data() as Record<string, unknown>)
+            )
+          );
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'institutions');
+          } catch (err) {
+            if (!cancelled) {
+              setCloudError(err instanceof Error ? err : new Error(String(err)));
+            }
+          }
+        }
+      );
+    }
+
+    return () => {
+      cancelled = true;
+      unsubOwnAssignments();
+      if (unsubAllAssignments) unsubAllAssignments();
+      if (unsubAllInstitutions) unsubAllInstitutions();
+    };
+  }, [authUser, canManageModules, isSuperAdmin]);
+
+  // Subscribe to current user's institution workspace & teacher roster
+  useEffect(() => {
+    const instId = progress.institutionId?.trim() ?? '';
+    if (!authUser || !authUser.emailVerified || !instId) {
+      setCurrentInstitution(null);
+      setInstitutionMembers([]);
+      return;
+    }
+
+    let cancelled = false;
+    const unsubInst = onSnapshot(
+      doc(db, 'institutions', instId),
+      (snap) => {
+        if (cancelled) return;
+        if (!snap.exists()) {
+          setCurrentInstitution(null);
+          return;
+        }
+        setCurrentInstitution(
+          parseCloudInstitutionDoc(snap.id, snap.data() as Record<string, unknown>)
+        );
+      },
+      () => {
+        if (!cancelled) setCurrentInstitution(null);
+      }
+    );
+
+    const unsubMembers = onSnapshot(
+      collection(db, 'institutions', instId, 'members'),
+      (snap) => {
+        if (cancelled) return;
+        setInstitutionMembers(
+          snap.docs.map((d) =>
+            parseCloudInstitutionMemberDoc(
+              d.id,
+              d.data() as Record<string, unknown>
+            )
+          )
+        );
+      },
+      () => {
+        if (!cancelled) setInstitutionMembers([]);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubInst();
+      unsubMembers();
+    };
+  }, [authUser, progress.institutionId]);
+
+  const memberMetricsSummary = useMemo(() => {
+    const quizList = Object.values(progress.quizResults);
+    const passedList = quizList.filter((q) => q.passed);
+    const avgQuizPercentage =
+      quizList.length > 0
+        ? Math.round(
+            quizList.reduce((sum, q) => sum + q.percentage, 0) / quizList.length
+          )
+        : 0;
+    const totalStudySeconds = Object.values(
+      progress.studySecondsByDate ?? {}
+    ).reduce((sum, sec) => sum + sec, 0);
+    return {
+      completedLessonsCount: progress.completedLessonIds.length,
+      totalStudyMinutes: Math.round(totalStudySeconds / 60),
+      passedQuizzesCount: passedList.length,
+      avgQuizPercentage,
+      certificatesCount: passedList.length
+    };
+  }, [progress]);
+
+  // Keep member progress metrics synced cleanly to institution roster
+  useEffect(() => {
+    const instId = progress.institutionId?.trim() ?? '';
+    if (!authUser || !authUser.emailVerified || !instId) return;
+    const selfMember = institutionMembers.find((m) => m.uid === authUser.uid);
+    if (!selfMember) return;
+
+    const changed =
+      selfMember.displayName !== (progress.learnerName.trim() || 'শিক্ষক') ||
+      selfMember.designation !== progress.designation.trim() ||
+      selfMember.completedLessonsCount !==
+        memberMetricsSummary.completedLessonsCount ||
+      selfMember.totalStudyMinutes !== memberMetricsSummary.totalStudyMinutes ||
+      selfMember.passedQuizzesCount !==
+        memberMetricsSummary.passedQuizzesCount ||
+      selfMember.avgQuizPercentage !== memberMetricsSummary.avgQuizPercentage ||
+      selfMember.certificatesCount !== memberMetricsSummary.certificatesCount;
+
+    if (!changed) return;
+
+    const timer = window.setTimeout(() => {
+      void updateInstitutionMemberMetrics(instId, authUser.uid, {
+        displayName: progress.learnerName,
+        designation: progress.designation,
+        ...memberMetricsSummary
+      }).catch(() => {
+        // Ignore transient offline sync errors
+      });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUser,
+    progress.institutionId,
+    progress.learnerName,
+    progress.designation,
+    institutionMembers,
+    memberMetricsSummary
+  ]);
+
+  const cloudAssignmentsByCourse = useMemo(() => {
+    const map: Record<string, AssignmentSubmissionRecord> = {};
+    userAssignmentSubmissions.forEach((item) => {
+      if (item.courseId) map[item.courseId] = item;
+    });
+    return map;
+  }, [userAssignmentSubmissions]);
 
   // Record earned dates & show non-intrusive toast when a new badge is unlocked
   useEffect(() => {
@@ -1425,6 +1893,11 @@ export default function App() {
 
   const navigateWithGate = useCallback(
     (tab: NavTab) => {
+      if (tab === 'verify-cert') {
+        setActiveTab('verify-cert');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
       if (tab !== 'courses' && !effectiveAccess.isSignedIn) {
         setLoginOpen(true);
         return;
@@ -1532,17 +2005,40 @@ export default function App() {
 
   const handleSavePreAssessment = useCallback(
     (result: PreAssessmentResult) => {
-      setPathwayProgress((prev) => ({
-        ...prev,
-        preAssessments: {
-          ...prev.preAssessments,
-          [result.courseId]: result
-        }
-      }));
+      setPathwayProgress((prev) => {
+        const next: CertificationPathwayProgress = {
+          ...prev,
+          preAssessments: {
+            ...prev.preAssessments,
+            [result.courseId]: result
+          }
+        };
+        setProgress((p) => ({ ...p, pathwayProgress: next }));
+        return next;
+      });
       handleLogPracticeMinutes(3);
     },
     [handleLogPracticeMinutes]
   );
+
+  const markCourseStudyReviewed = useCallback((courseId: string) => {
+    if (!courseId) return;
+    const now = Date.now();
+    setStudyReviewTimestamps((prev) => ({
+      ...prev,
+      [courseId]: now
+    }));
+  }, []);
+
+  // Credit study material review after spending 15s actively reviewing in classroom or materials library
+  useEffect(() => {
+    if (activeTab !== 'classroom' && activeTab !== 'materials') return;
+    if (!activeCourseId) return;
+    const timer = window.setTimeout(() => {
+      markCourseStudyReviewed(activeCourseId);
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, activeCourseId, markCourseStudyReviewed]);
 
   const handleUpdateInteractive = useCallback(
     (result: InteractiveLearningResult) => {
@@ -1556,37 +2052,81 @@ export default function App() {
       const nowDone =
         result.quizChecked && result.dragDropSolved && result.scenarioSolved;
 
-      setPathwayProgress((prev) => ({
-        ...prev,
-        interactiveResults: {
-          ...prev.interactiveResults,
-          [result.courseId]: result
-        }
-      }));
+      setPathwayProgress((prev) => {
+        const next: CertificationPathwayProgress = {
+          ...prev,
+          interactiveResults: {
+            ...prev.interactiveResults,
+            [result.courseId]: result
+          }
+        };
+        setProgress((p) => ({ ...p, pathwayProgress: next }));
+        return next;
+      });
+      markCourseStudyReviewed(result.courseId);
 
       if (!wasDone && nowDone) {
         handleLogPracticeMinutes(4);
       }
     },
-    [pathwayProgress.interactiveResults, handleLogPracticeMinutes]
+    [
+      pathwayProgress.interactiveResults,
+      handleLogPracticeMinutes,
+      markCourseStudyReviewed
+    ]
   );
 
   const handleSubmitAssignment = useCallback(
     (submission: PracticalAssignmentSubmission) => {
-      setPathwayProgress((prev) => ({
+      setPathwayProgress((prev) => {
+        const next: CertificationPathwayProgress = {
+          ...prev,
+          assignments: {
+            ...prev.assignments,
+            [submission.courseId]: submission
+          }
+        };
+        setProgress((p) => ({ ...p, pathwayProgress: next }));
+        return next;
+      });
+      handleLogPracticeMinutes(10);
+
+      if (authUser && authUser.emailVerified) {
+        const targetCourse = allCourses.find((c) => c.id === submission.courseId);
+        void submitCloudAssignment(authUser, {
+          submission,
+          courseTitle: targetCourse?.title ?? 'TPACK কোর্স',
+          userName: progressRef.current.learnerName,
+          schoolName: progressRef.current.schoolName
+        }).catch(() => {
+          // Local copy preserved even if offline
+        });
+      }
+    },
+    [authUser, allCourses, handleLogPracticeMinutes]
+  );
+
+  const handleVideoStateChange = useCallback(
+    (lessonId: string, state: StoredLessonVideoCheckpoint) => {
+      setProgress((prev) => ({
         ...prev,
-        assignments: {
-          ...prev.assignments,
-          [submission.courseId]: submission
+        videoCheckpoints: {
+          ...(prev.videoCheckpoints ?? {}),
+          [lessonId]: state
         }
       }));
-      handleLogPracticeMinutes(10);
     },
-    [handleLogPracticeMinutes]
+    []
   );
 
   const handleToggleLessonComplete = (lessonId: string) => {
     const todayKey = getLocalDateKey();
+    const ownerCourse = allCourses.find((c) =>
+      c.lessons.some((l) => l.id === lessonId)
+    );
+    if (ownerCourse) {
+      markCourseStudyReviewed(ownerCourse.id);
+    }
     setProgress((prev) => {
       const exists = prev.completedLessonIds.includes(lessonId);
       if (exists) {
@@ -1614,6 +2154,14 @@ export default function App() {
 
   const handleMarkMaterialRead = (materialId: string) => {
     const todayKey = getLocalDateKey();
+    const ownerCourse = allCourses.find((c) =>
+      c.lessons.some((l) => l.material.id === materialId)
+    );
+    const uploadedOwner = uploadedMaterials.find((m) => m.id === materialId);
+    const targetCourseId = ownerCourse?.id ?? uploadedOwner?.courseId ?? activeCourseId;
+    if (targetCourseId) {
+      markCourseStudyReviewed(targetCourseId);
+    }
     setProgress((prev) => {
       if (prev.readMaterialIds.includes(materialId)) return prev;
       return {
@@ -1654,6 +2202,20 @@ export default function App() {
       };
     });
   };
+
+  const handleResetQuizRetryCycle = useCallback((courseId: string) => {
+    setProgress((prev) => {
+      const existing = prev.quizResults[courseId];
+      if (!existing || existing.passed) return prev;
+      return {
+        ...prev,
+        quizResults: {
+          ...prev.quizResults,
+          [courseId]: clearQuizRetryLock(existing)
+        }
+      };
+    });
+  }, []);
 
   const handleToggleSessionRegister = (sessionId: string) => {
     setProgress((prev) => {
@@ -1856,7 +2418,10 @@ export default function App() {
       activityCountByDate: {},
       customDiscussionPosts: prev.customDiscussionPosts ?? [],
       customDiscussionReplies: prev.customDiscussionReplies ?? {},
-      helpfulDiscussionIds: prev.helpfulDiscussionIds ?? []
+      helpfulDiscussionIds: prev.helpfulDiscussionIds ?? [],
+      pathwayProgress: EMPTY_PATHWAY_PROGRESS,
+      videoCheckpoints: {},
+      institutionId: prev.institutionId ?? ''
     }));
   };
 
@@ -2124,6 +2689,9 @@ export default function App() {
       transactionId: string;
       amountBdt: number;
       note: string;
+      gatewayProvider?: string;
+      gatewayReference?: string;
+      gatewaySignature?: string;
     }) => {
       if (!authUser || !authUser.emailVerified) {
         setLoginOpen(true);
@@ -2134,6 +2702,118 @@ export default function App() {
     [authUser]
   );
 
+  const handlePublishCertificate = useCallback(
+    async (cert: {
+      certificateId: string;
+      recipientName: string;
+      designation: string;
+      schoolName: string;
+      courseId: string;
+      courseTitle: string;
+      academyLabel: string;
+      cpdHoursLabel: string;
+      score: number;
+      total: number;
+      percentage: number;
+      issuedAtLabel: string;
+    }) => {
+      if (!authUser || !authUser.emailVerified) return;
+      await publishVerifiedCertificate(authUser.uid, cert);
+    },
+    [authUser]
+  );
+
+  const handleReviewAssignment = useCallback(
+    async (params: {
+      submissionId: string;
+      status: 'approved' | 'needs_revision';
+      mentorScore: number;
+      mentorFeedback: string;
+    }) => {
+      if (!authUser || !canManageModules) return;
+      await reviewCloudAssignment({
+        ...params,
+        reviewerUid: authUser.uid,
+        reviewerName: authUser.displayName ?? 'মডিউল মেন্টর'
+      });
+    },
+    [authUser, canManageModules]
+  );
+
+  const handleCreateInstitution = useCallback(
+    async (payload: {
+      name: string;
+      eiinOrCode: string;
+      district: string;
+      headTeacherName: string;
+      designation: string;
+    }) => {
+      if (!authUser || !authUser.emailVerified) return;
+      const created = await createInstitutionWorkspace(authUser, {
+        ...payload,
+        memberMetrics: memberMetricsSummary
+      });
+      setProgress((prev) => ({
+        ...prev,
+        schoolName: payload.name,
+        designation: payload.designation,
+        institutionId: created.institutionId
+      }));
+    },
+    [authUser, memberMetricsSummary]
+  );
+
+  const handleJoinInstitution = useCallback(
+    async (joinCode: string): Promise<boolean> => {
+      if (!authUser || !authUser.emailVerified) return false;
+      const joined = await joinInstitutionByCode(authUser, joinCode, {
+        displayName: progressRef.current.learnerName,
+        designation: progressRef.current.designation,
+        ...memberMetricsSummary
+      });
+      if (!joined) return false;
+      setProgress((prev) => ({
+        ...prev,
+        schoolName: joined.institutionName,
+        institutionId: joined.institutionId
+      }));
+      return true;
+    },
+    [authUser, memberMetricsSummary]
+  );
+
+  const handleToggleMemberSeat = useCallback(
+    async (memberUid: string, nextSeatStatus: 'active' | 'revoked') => {
+      if (!currentInstitution) return;
+      const target = institutionMembers.find((m) => m.uid === memberUid);
+      if (!target) return;
+      await headTeacherToggleMemberSeat(
+        currentInstitution.id,
+        memberUid,
+        target.role,
+        nextSeatStatus
+      );
+    },
+    [currentInstitution, institutionMembers]
+  );
+
+  const handleUpdateInstitutionPlan = useCallback(
+    async (
+      inst: InstitutionRecord,
+      seatPlan: InstitutionSeatPlan,
+      maxSeats: number
+    ) => {
+      if (!isSuperAdmin) return;
+      await superAdminUpdateInstitutionPlan(
+        inst.id,
+        inst.joinCode,
+        seatPlan,
+        maxSeats
+      );
+    },
+    [isSuperAdmin]
+  );
+
   return (
     <div id="top" className="relative min-h-screen flex flex-col text-[#132219]">
       {/* Multi-layered Botanical Atmospheric Backdrop for Glass Refraction */}
@@ -2142,6 +2822,8 @@ export default function App() {
         <div className="glass-orb w-[380px] h-[380px] top-[20%] -right-24 bg-sky-200/60" />
         <div className="glass-orb w-[460px] h-[460px] bottom-[-140px] left-[28%] bg-teal-200/55" />
       </div>
+
+      <OfflineIndicator />
 
       <TopBar
         activeTab={activeTab}
@@ -2162,7 +2844,9 @@ export default function App() {
       />
 
       <main className="flex-1">
-        {activeTab !== 'courses' && !effectiveAccess.isSignedIn && (
+        {activeTab !== 'courses' &&
+          activeTab !== 'verify-cert' &&
+          !effectiveAccess.isSignedIn && (
           <section className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
             <div className="glass-surface rounded-3xl p-8 sm:p-10 text-center space-y-5">
               <div className="glass-3d-icon-well w-14 h-14 rounded-2xl flex items-center justify-center mx-auto text-[#15803D]">
@@ -2203,6 +2887,7 @@ export default function App() {
         )}
 
         {activeTab !== 'courses' &&
+          activeTab !== 'verify-cert' &&
           effectiveAccess.isSignedIn &&
           !effectiveAccess.canAccessFeatures &&
           !(activeTab === 'admin' && effectiveAccess.canManageModules) && (
@@ -2322,22 +3007,19 @@ export default function App() {
                       <span>Google দিয়ে লগইন করে শুরু করুন</span>
                     </button>
                   )}
+                  <PWAInstallButton />
                 </div>
               </div>
 
               <div className="lg:col-span-6 min-h-[280px]">
                 <GlassTiltCard
                   maxTiltDeg={3.5}
-                  className="glass-card-3d rounded-2xl p-2 h-full min-h-[280px]"
+                  className="glass-card-3d rounded-2xl p-2 h-full min-h-[280px] sm:min-h-[340px]"
                 >
-                  <div className="w-full h-full rounded-xl overflow-hidden border border-white/80 shadow-inner">
-                    <EcoImage
-                      src={HERO_IMAGE_PATH}
-                      alt="TPACK Academy শিক্ষক প্রশিক্ষণ ও সহযোগিতামূলক শিক্ষণ স্টুডিও"
-                      fallbackLabel="TPACK Academy শিক্ষক প্রশিক্ষণ কেন্দ্র"
-                      className="w-full h-full object-cover block"
-                    />
-                  </div>
+                  <HeroImageSlider
+                    courses={allCourses}
+                    onSelectCourse={handleOpenCourse}
+                  />
                 </GlassTiltCard>
               </div>
             </section>
@@ -2630,6 +3312,7 @@ export default function App() {
                   onOpenCourse={(courseId) => handleOpenCourse(courseId)}
                   onOpenQuizOrCertificate={handleOpenQuizOrCertificate}
                   onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
+                  onInspectCourseDetails={(c) => setInspectedCourse(c)}
                   onResetFilters={() => {
                     setCategoryFilter('all');
                     setSearchQuery('');
@@ -2648,6 +3331,7 @@ export default function App() {
                   }
                   onOpenQuizOrCertificate={handleOpenQuizOrCertificate}
                   onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
+                  onInspectCourseDetails={(c) => setInspectedCourse(c)}
                 />
 
                 {/* Learning Achievements Preview Band */}
@@ -2776,6 +3460,8 @@ export default function App() {
               helpfulDiscussionIds={progress.helpfulDiscussionIds ?? []}
               quizResult={progress.quizResults[activeCourse.id]}
               pathwayProgress={pathwayProgress}
+              cloudAssignmentsByCourse={cloudAssignmentsByCourse}
+              videoCheckpoints={progress.videoCheckpoints}
               achievements={evaluatedAchievements}
               initialPathwayStep={activePathwayStep}
               canPlayVideos={effectiveAccess.canPlayVideos}
@@ -2785,6 +3471,7 @@ export default function App() {
               onSavePreAssessment={handleSavePreAssessment}
               onUpdateInteractive={handleUpdateInteractive}
               onSubmitAssignment={handleSubmitAssignment}
+              onVideoStateChange={handleVideoStateChange}
               onSelectLesson={setActiveLessonId}
               onToggleLessonComplete={handleToggleLessonComplete}
               onMarkMaterialRead={handleMarkMaterialRead}
@@ -2799,6 +3486,7 @@ export default function App() {
               onGoToQuiz={() => navigateWithGate('quiz')}
               onGoToCertificate={() => navigateWithGate('certificate')}
               onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
+              onInspectCourseDetails={() => setInspectedCourse(activeCourse)}
             />
           )}
 
@@ -2829,8 +3517,17 @@ export default function App() {
               achievements={evaluatedAchievements}
               canTakeQuiz={effectiveAccess.canTakeQuiz}
               unlockedCourseIds={unlockedCourseIds}
+              studyReviewTimestamps={studyReviewTimestamps}
               onSelectCourse={setActiveCourseId}
               onCompleteQuiz={handleCompleteQuiz}
+              onResetRetryCycle={handleResetQuizRetryCycle}
+              onReviewCourse={(courseId) =>
+                handleOpenCourse(courseId, undefined, 'video-lessons')
+              }
+              onReviewMaterials={(courseId) => {
+                setActiveCourseId(courseId);
+                navigateWithGate('materials');
+              }}
               onOpenCertificate={(courseId) => {
                 if (!effectiveAccess.canGetCertificate) {
                   setUpgradeModalOpen(true);
@@ -2913,6 +3610,41 @@ export default function App() {
                 navigateWithGate('quiz');
               }}
               onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
+              onPublishCertificate={handlePublishCertificate}
+              onVerifyCertificate={(certId) => {
+                setVerifyCertIdParam(certId);
+                navigateWithGate('verify-cert');
+              }}
+            />
+          )}
+
+        {activeTab === 'verify-cert' && (
+          <CertificateVerifyView
+            initialCertificateId={verifyCertIdParam}
+            onBackToHome={() => setActiveTab('courses')}
+            onOpenCertificateStudio={
+              effectiveAccess.isSignedIn
+                ? () => navigateWithGate('certificate')
+                : undefined
+            }
+          />
+        )}
+
+        {activeTab === 'institution' &&
+          effectiveAccess.isSignedIn &&
+          effectiveAccess.canAccessFeatures &&
+          authUser && (
+            <InstitutionDashboardView
+              authUser={authUser}
+              learnerName={progress.learnerName}
+              designation={progress.designation}
+              schoolName={progress.schoolName}
+              institution={currentInstitution}
+              members={institutionMembers}
+              memberMetricsSummary={memberMetricsSummary}
+              onCreateInstitution={handleCreateInstitution}
+              onJoinInstitution={handleJoinInstitution}
+              onToggleMemberSeat={handleToggleMemberSeat}
             />
           )}
 
@@ -2931,6 +3663,8 @@ export default function App() {
             userAccessList={allUserAccessList}
             paymentRequests={allPaymentRequests}
             adminRoles={allAdminRoles}
+            assignmentSubmissions={allAssignmentSubmissions}
+            institutions={allInstitutions}
             onSaveModule={handleSaveModule}
             onRevertBuiltInOverride={handleRevertBuiltInOverride}
             onDeleteCourse={handleDeleteCourse}
@@ -2944,6 +3678,8 @@ export default function App() {
             onUpdateUserAccess={handleSuperAdminUpdateUserAccess}
             onReviewPaymentRequest={handleReviewPaymentRequest}
             onToggleModuleManagerRole={handleToggleModuleManagerRole}
+            onReviewAssignment={handleReviewAssignment}
+            onUpdateInstitutionPlan={handleUpdateInstitutionPlan}
             onOpenLogin={() => setLoginOpen(true)}
             onOpenCourseInClassroom={(courseId) => handleOpenCourse(courseId)}
             onOpenMaterialsLibrary={() => navigateWithGate('materials')}
@@ -3003,6 +3739,20 @@ export default function App() {
             >
               CPD সনদ
             </button>
+            <button
+              type="button"
+              onClick={() => navigateWithGate('verify-cert')}
+              className="hover:text-[#132219] transition-colors cursor-pointer"
+            >
+              সনদ যাচাই
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateWithGate('institution')}
+              className="hover:text-[#132219] transition-colors cursor-pointer"
+            >
+              প্রতিষ্ঠান
+            </button>
             {effectiveAccess.canManageModules && (
               <button
                 type="button"
@@ -3014,6 +3764,7 @@ export default function App() {
                   : 'মডিউল ম্যানেজার'}
               </button>
             )}
+            <PWAInstallButton compact />
           </div>
         </div>
       </footer>
@@ -3072,6 +3823,22 @@ export default function App() {
           setLoginOpen(true);
         }}
         onSubmitPaymentRequest={handleSubmitPaymentRequest}
+      />
+
+      <CourseDetailsModal
+        course={inspectedCourse}
+        completedLessonIds={progress.completedLessonIds}
+        quizResult={
+          inspectedCourse ? progress.quizResults[inspectedCourse.id] : undefined
+        }
+        isLocked={Boolean(
+          inspectedCourse &&
+            unlockedCourseIds &&
+            !unlockedCourseIds.has(inspectedCourse.id)
+        )}
+        onClose={() => setInspectedCourse(null)}
+        onStartCourse={(courseId, lessonId) => handleOpenCourse(courseId, lessonId)}
+        onOpenUpgradeModal={() => setUpgradeModalOpen(true)}
       />
 
       {/* Non-intrusive Achievement Unlocked Toast */}

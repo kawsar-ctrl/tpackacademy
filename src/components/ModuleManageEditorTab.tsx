@@ -1878,7 +1878,7 @@ export const ModuleManageEditorTab: React.FC<ModuleManageEditorTabProps> = ({
                   </div>
                 ) : (
                   <div className="text-xs text-[#3F5247] bg-white/55 rounded-lg p-3">
-                    বর্তমানে স্মার্ট অটো-মোড সক্রিয় (মডিউলের লেসন ও কুইজ থেকে স্বয়ংক্রিয়ভাবে ৩টি ডায়াগনস্টিক প্রশ্ন তৈরি হয়)।
+                    বর্তমানে স্মার্ট অটো-মোড সক্রিয় (মডিউলের প্রশ্ন ব্যাংক থেকে স্বয়ংক্রিয়ভাবে ৫টি র্যান্ডম ডায়াগনস্টিক প্রশ্ন তৈরি হয়)।
                   </div>
                 )}
               </div>

@@ -22,4 +22,8 @@
 10. **Self-Approved Payment Request**: `userA` creating `/paymentRequests/r1` with `status: "approved"` or updating their own request -> `PERMISSION_DENIED`.
 11. **Non-Manager Course/Material Mutation**: Signed-in regular learner writing to `/courses/c1` or `/materials/m1` -> `PERMISSION_DENIED`.
 12. **Draft Leak via Public Read**: Unauthenticated user reading a `/courses/draft1` or `/materials/draft1` document with `published: false` -> `PERMISSION_DENIED`.
+13. **Public Certificate Enumeration / Tampering**: Listing `/verifiedCertificates` is denied (`allow list: if false`); only the verified certificate owner can publish/update their own certificate ID, and public lookup is single-document `get` without PII.
+14. **Assignment Mentor Review Isolation**: Teachers can submit/revise only their own `/assignmentSubmissions/{id}` (`status == 'submitted'`); only verified `isModuleManager()` mentors can write `status`, `mentorScore`, and `mentorFeedback`.
+15. **Institution B2B Seat Escalation Prevention**: Head Teachers can create `standard` institutions and manage member roster/active status, while only Super Admin can upgrade an institution's `seatPlan` to `pro_school`.
+
 

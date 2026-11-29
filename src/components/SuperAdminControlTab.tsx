@@ -20,6 +20,8 @@ import {
 import {
   AccessControlConfig,
   AdminRoleRecord,
+  InstitutionRecord,
+  InstitutionSeatPlan,
   PaymentRequestRecord,
   UserAccessRecord
 } from '../types/lms';
@@ -31,6 +33,7 @@ interface SuperAdminControlTabProps {
   userAccessList: UserAccessRecord[];
   paymentRequests: PaymentRequestRecord[];
   adminRoles: AdminRoleRecord[];
+  institutions?: InstitutionRecord[];
   onSaveAccessControl: (config: AccessControlConfig) => Promise<void>;
   onUpdateUserAccess: (
     targetUserId: string,
@@ -55,6 +58,11 @@ interface SuperAdminControlTabProps {
     userRec: UserAccessRecord,
     shouldBeManager: boolean
   ) => Promise<void>;
+  onUpdateInstitutionPlan?: (
+    inst: InstitutionRecord,
+    seatPlan: InstitutionSeatPlan,
+    maxSeats: number
+  ) => Promise<void>;
 }
 
 type UserFilter = 'all' | 'free_trial' | 'annual_pro' | 'expired' | 'suspended';
@@ -72,10 +80,12 @@ export const SuperAdminControlTab: React.FC<SuperAdminControlTabProps> = ({
   userAccessList,
   paymentRequests,
   adminRoles,
+  institutions = [],
   onSaveAccessControl,
   onUpdateUserAccess,
   onReviewPaymentRequest,
-  onToggleModuleManagerRole
+  onToggleModuleManagerRole,
+  onUpdateInstitutionPlan
 }) => {
   const [policyDraft, setPolicyDraft] =
     useState<AccessControlConfig>(accessConfig);
@@ -345,6 +355,14 @@ export const SuperAdminControlTab: React.FC<SuperAdminControlTabProps> = ({
                       TrxID: <strong>{req.transactionId}</strong> · প্রেরক:{' '}
                       {req.senderPhone}
                     </div>
+                    {req.gatewaySignature && (
+                      <div className="text-[11px] font-semibold text-[#15803D] inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {req.gatewayProvider || 'OnlineGateway'} · ডিজিটাল রসিদ যাচাইকৃত
+                        </span>
+                      </div>
+                    )}
                     {req.note && (
                       <div className="text-xs text-[#3F5247]">
                         নোট: {req.note}
@@ -944,6 +962,104 @@ export const SuperAdminControlTab: React.FC<SuperAdminControlTabProps> = ({
           </div>
         )}
       </form>
+
+      {/* Section 4: Institution / School B2B Pro Licenses */}
+      {onUpdateInstitutionPlan && (
+        <div className="glass-surface rounded-2xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/75">
+            <div>
+              <h2 className="text-base font-bold text-[#132219]">
+                প্রতিষ্ঠান ও স্কুল প্রো লাইসেন্স (B2B · {toBengaliDigits(institutions.length)})
+              </h2>
+              <p className="text-xs text-[#3F5247]">
+                নিবন্ধিত বিদ্যালয়সমূহের প্রো সিট প্ল্যান (সকল সংযুক্ত শিক্ষকের জন্য ফুল এক্সেস) ও সর্বোচ্চ সিট সংখ্যা নির্ধারণ করুন।
+              </p>
+            </div>
+          </div>
+
+          {institutions.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#3F5247] glass-well rounded-xl">
+              এখনো কোনো বিদ্যালয় ওয়ার্কস্পেস তৈরি হয়নি।
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {institutions.map((inst) => {
+                const isBusy = busyUid === inst.id;
+                const isProSchool = inst.seatPlan === 'pro_school';
+                return (
+                  <div
+                    key={inst.id}
+                    className="p-4 rounded-xl glass-well flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold text-[#132219]">
+                          {inst.name}
+                        </span>
+                        <span className="text-[#3F5247]">{inst.district}</span>
+                        <span className="font-mono font-semibold text-[#15803D]">
+                          Code: {inst.joinCode}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#3F5247]">
+                        প্রধান শিক্ষক: {inst.headTeacherName} ({inst.headTeacherEmail}) · সিট সীমা:{' '}
+                        <strong className="font-mono">
+                          {toBengaliDigits(inst.maxSeats)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyUid(inst.id);
+                          setActionFeedback(null);
+                          try {
+                            await onUpdateInstitutionPlan(
+                              inst,
+                              isProSchool ? 'standard' : 'pro_school',
+                              isProSchool ? inst.maxSeats : Math.max(inst.maxSeats, 50)
+                            );
+                            setActionFeedback({
+                              type: 'success',
+                              text: `${inst.name}-এর লাইসেন্স ${isProSchool ? 'স্ট্যান্ডার্ডে' : 'স্কুল প্রো প্ল্যানে'} হালনাগাদ হয়েছে।`
+                            });
+                          } catch {
+                            setActionFeedback({
+                              type: 'error',
+                              text: 'প্রতিষ্ঠান লাইসেন্স হালনাগাদ করতে সমস্যা হয়েছে।'
+                            });
+                          } finally {
+                            setBusyUid(null);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer disabled:opacity-60 ${
+                          isProSchool
+                            ? 'text-[#B45309] bg-amber-50 border border-amber-200'
+                            : 'btn-3d-emerald'
+                        }`}
+                      >
+                        {isBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Crown className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isProSchool
+                            ? 'স্ট্যান্ডার্ডে ফিরান'
+                            : 'স্কুল প্রো (৫০ সিট) সক্রিয় করুন'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
