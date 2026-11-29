@@ -10,9 +10,12 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 const MAX_TTS_TEXT_LENGTH = 4500;
-const MAX_CACHE_ENTRIES = 80;
+const MAX_CACHE_ENTRIES = 150;
+const MAX_DISK_CACHE_FILES = 500;
+const TTS_DISK_CACHE_DIR = path.resolve(process.cwd(), '.tts-cache');
 
 const ttsAudioCache = new Map<string, Buffer>();
+const inflightTtsGenerations = new Map<string, Promise<Buffer>>();
 
 const EPHEMERAL_PAYMENT_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -54,14 +57,136 @@ function pruneOldCheckoutSessions() {
   }
 }
 
+function getTtsHash(voiceName: string, text: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${voiceName}:${text}`)
+    .digest('hex');
+}
+
+function getCachedAudioFromMemory(key: string): Buffer | undefined {
+  const hit = ttsAudioCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU order
+  ttsAudioCache.delete(key);
+  ttsAudioCache.set(key, hit);
+  return hit;
+}
+
 function setCachedAudio(key: string, buffer: Buffer) {
-  if (ttsAudioCache.size >= MAX_CACHE_ENTRIES) {
+  if (ttsAudioCache.has(key)) {
+    ttsAudioCache.delete(key);
+  } else if (ttsAudioCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = ttsAudioCache.keys().next().value;
     if (oldestKey) {
       ttsAudioCache.delete(oldestKey);
     }
   }
   ttsAudioCache.set(key, buffer);
+}
+
+async function readDiskTtsCache(hash: string): Promise<Buffer | null> {
+  try {
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hash}.wav`);
+    const data = await fs.promises.readFile(filePath);
+    if (data.length <= 44) return null;
+    // Touch mtime for LRU pruning without awaiting
+    const now = new Date();
+    void fs.promises.utimes(filePath, now, now).catch(() => {});
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function writeDiskTtsCache(hash: string, wavBuffer: Buffer): Promise<void> {
+  try {
+    await fs.promises.mkdir(TTS_DISK_CACHE_DIR, { recursive: true });
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hash}.wav`);
+    const tmpPath = `${filePath}.${process.pid}.tmp`;
+    await fs.promises.writeFile(tmpPath, wavBuffer);
+    await fs.promises.rename(tmpPath, filePath);
+
+    // Prune oldest disk entries if exceeding bound
+    const entries = await fs.promises.readdir(TTS_DISK_CACHE_DIR);
+    const wavFiles = entries.filter((name) => name.endsWith('.wav'));
+    if (wavFiles.length > MAX_DISK_CACHE_FILES) {
+      const stats = await Promise.all(
+        wavFiles.map(async (name) => {
+          const full = path.join(TTS_DISK_CACHE_DIR, name);
+          try {
+            const st = await fs.promises.stat(full);
+            return { full, mtimeMs: st.mtimeMs };
+          } catch {
+            return null;
+          }
+        })
+      );
+      const valid = stats
+        .filter((x): x is { full: string; mtimeMs: number } => x !== null)
+        .sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const toRemove = valid.slice(0, Math.max(0, valid.length - (MAX_DISK_CACHE_FILES - 50)));
+      await Promise.all(
+        toRemove.map((item) => fs.promises.unlink(item.full).catch(() => {}))
+      );
+    }
+  } catch (err) {
+    console.warn('TTS disk cache write warning:', err instanceof Error ? err.message : err);
+  }
+}
+
+async function synthesizeBengaliTtsWithRetry(
+  ai: GoogleGenAI,
+  voiceName: string,
+  rawText: string
+): Promise<Buffer> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: rawText,
+                speechMetadata: {
+                  style:
+                    'Warm, articulate, friendly Bangladeshi Bengali educator narrating a teacher training explainer video in natural, fluent Bengali with clear pronunciation and steady classroom pacing.'
+                }
+              }
+            ]
+          }
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName }
+            }
+          }
+        }
+      });
+
+      const base64Audio =
+        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      if (base64Audio && base64Audio.length > 64) {
+        return ensureWavBuffer(Buffer.from(base64Audio, 'base64'));
+      }
+      lastError = new Error('Empty audio payload from TTS model');
+    } catch (err) {
+      lastError = err;
+    }
+
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('ভয়েস অডিও তৈরি করা যায়নি।');
 }
 
 function getConfiguredApiKey(): string | null {
@@ -590,12 +715,23 @@ Rules:
         typeof body?.voiceName === 'string' ? body.voiceName.trim() : 'Kore';
       const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
 
-      const cacheKey = `${voiceName}:${rawText}`;
-      const cached = ttsAudioCache.get(cacheKey);
-      if (cached) {
+      const cacheHash = getTtsHash(voiceName, rawText);
+      const memCached = getCachedAudioFromMemory(cacheHash);
+      if (memCached) {
         res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-        res.send(cached);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-TTS-Cache', 'memory');
+        res.send(memCached);
+        return;
+      }
+
+      const diskCached = await readDiskTtsCache(cacheHash);
+      if (diskCached) {
+        setCachedAudio(cacheHash, diskCached);
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-TTS-Cache', 'disk');
+        res.send(diskCached);
         return;
       }
 
@@ -608,49 +744,26 @@ Rules:
         return;
       }
 
-      const ai = createGeminiClient(apiKey);
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: rawText,
-                speechMetadata: {
-                  style:
-                    'Warm, articulate, friendly Bangladeshi Bengali educator narrating a teacher training explainer video in natural, fluent Bengali with clear pronunciation and steady classroom pacing.'
-                }
-              }
-            ]
-          }
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName }
-            }
-          }
-        }
-      });
-
-      const base64Audio =
-        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-      if (!base64Audio) {
-        res.status(502).json({
-          error: 'ভয়েস অডিও তৈরি করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
-        });
-        return;
+      let pending = inflightTtsGenerations.get(cacheHash);
+      if (!pending) {
+        const ai = createGeminiClient(apiKey);
+        pending = synthesizeBengaliTtsWithRetry(ai, voiceName, rawText)
+          .then((wavBuffer) => {
+            setCachedAudio(cacheHash, wavBuffer);
+            void writeDiskTtsCache(cacheHash, wavBuffer);
+            return wavBuffer;
+          })
+          .finally(() => {
+            inflightTtsGenerations.delete(cacheHash);
+          });
+        inflightTtsGenerations.set(cacheHash, pending);
       }
 
-      const wavBuffer = ensureWavBuffer(Buffer.from(base64Audio, 'base64'));
-      setCachedAudio(cacheKey, wavBuffer);
+      const wavBuffer = await pending;
 
       res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-TTS-Cache', 'generated');
       res.send(wavBuffer);
     } catch (error) {
       const message =

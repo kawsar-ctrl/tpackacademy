@@ -1048,8 +1048,8 @@ service cloud.firestore {
             && incoming().proExpiresAtMs == 0
             && incoming().allowFullOverride == false
             && incoming().customNote == ''
-            && incoming().trialStartedAtMs <= request.time.toMillis() + 60000
-            && incoming().trialEndsAtMs <= request.time.toMillis() + 1296000000
+            && incoming().trialStartedAtMs <= request.time.toMillis() + 300000
+            && incoming().trialEndsAtMs <= request.time.toMillis() + 1296300000
           )
         );
 

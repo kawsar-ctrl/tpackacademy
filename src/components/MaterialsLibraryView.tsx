@@ -11,7 +11,9 @@ import {
   Loader2,
   Lock,
   Search,
-  Video
+  Square,
+  Video,
+  Volume2
 } from 'lucide-react';
 import {
   Course,
@@ -23,6 +25,11 @@ import {
 import { downloadMaterialHandout, toBengaliDigits } from '../utils/lmsHelpers';
 import { parseVideoSource } from '../utils/accessHelpers';
 import { getMaterialVideoBlob } from '../utils/videoStorage';
+import {
+  getSavedTtsVoicePreference,
+  getTotalCachedTtsStats,
+  prefetchCoursesTtsAudio
+} from '../utils/ttsCache';
 import { ACADEMIES } from '../data/academiesData';
 
 interface MaterialsLibraryViewProps {
@@ -153,6 +160,13 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
   const [videoSeekWarning, setVideoSeekWarning] = useState<string | null>(null);
   const maxVideoTimeRef = useRef<Record<string, number>>({});
   const [offlineCaching, setOfflineCaching] = useState(false);
+  const [voiceCaching, setVoiceCaching] = useState(false);
+  const [voiceCacheProgress, setVoiceCacheProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [cachedVoiceLessonsCount, setCachedVoiceLessonsCount] = useState(0);
+  const voicePrefetchAbortRef = useRef<AbortController | null>(null);
   const [offlinePackStatus, setOfflinePackStatus] = useState<string | null>(() => {
     try {
       const saved = window.localStorage.getItem('tpack-offline-pack-meta-v1');
@@ -166,6 +180,54 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
       return null;
     }
   });
+
+  useEffect(() => {
+    let active = true;
+    void getTotalCachedTtsStats().then((stats) => {
+      if (active) {
+        setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
+      }
+    });
+    return () => {
+      active = false;
+      voicePrefetchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleSaveOfflineVoicePack = async () => {
+    if (voiceCaching) {
+      voicePrefetchAbortRef.current?.abort();
+      setVoiceCaching(false);
+      setVoiceCacheProgress(null);
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+
+    const controller = new AbortController();
+    voicePrefetchAbortRef.current = controller;
+    setVoiceCaching(true);
+    const totalLessons = courses.reduce((acc, c) => acc + c.lessons.length, 0);
+    setVoiceCacheProgress({ done: 0, total: totalLessons * 4 });
+
+    try {
+      const voiceName = getSavedTtsVoicePreference();
+      await prefetchCoursesTtsAudio({
+        courses,
+        voiceName,
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          setVoiceCacheProgress({ done, total });
+        }
+      });
+      const stats = await getTotalCachedTtsStats();
+      setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
+    } finally {
+      setVoiceCaching(false);
+      setVoiceCacheProgress(null);
+    }
+  };
 
   const handleSaveOfflineStudyPack = async () => {
     setOfflineCaching(true);
@@ -383,6 +445,32 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
             <span>
               {offlinePackStatus || 'অফলাইন অধ্যয়ন প্যাক সংরক্ষণ'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSaveOfflineVoicePack()}
+            title="সকল এক্সপ্লেইনার ভিডিও লেসনের বাংলা ভয়েস অফলাইন প্লেব্যাকের জন্য ডিভাইসে সেভ করুন"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold btn-3d-glass text-[#132219] rounded-xl cursor-pointer"
+          >
+            {voiceCaching ? (
+              <>
+                <Square className="w-3.5 h-3.5 text-[#DC2626] fill-current" />
+                <span>
+                  ভয়েস সেভ হচ্ছে ({toBengaliDigits(voiceCacheProgress?.done ?? 0)}/
+                  {toBengaliDigits(voiceCacheProgress?.total ?? 0)}) · থামুন
+                </span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-4 h-4 text-[#15803D]" />
+                <span>
+                  {cachedVoiceLessonsCount > 0
+                    ? `অফলাইন বাংলা ভয়েস (${toBengaliDigits(cachedVoiceLessonsCount)}টি লেসন সেভ)`
+                    : 'অফলাইন বাংলা ভয়েস সেভ'}
+                </span>
+              </>
+            )}
           </button>
 
           <div className="glass-well rounded-xl px-4 py-2 text-sm font-mono tabular-nums text-[#15803D] font-semibold shrink-0">
