@@ -137,7 +137,7 @@ export function scheduleProactiveAudioPrecache(courses: Course[]): void {
     } else {
       start();
     }
-  }, 2500);
+  }, 6000);
 }
 
 export async function triggerLessonSwAudioPrecache(
@@ -177,6 +177,14 @@ export async function triggerFullLibrarySwAudioPrecache(
     mode: 'manual',
     items
   });
+}
+
+export async function pauseSwAutoPrecache(): Promise<void> {
+  await postToActiveServiceWorker({ type: 'PAUSE_AUDIO_PRECACHE' });
+}
+
+export async function resumeSwAutoPrecache(): Promise<void> {
+  await postToActiveServiceWorker({ type: 'RESUME_AUDIO_PRECACHE' });
 }
 
 export async function abortSwAudioPrecache(): Promise<void> {

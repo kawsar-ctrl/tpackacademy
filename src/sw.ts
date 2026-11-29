@@ -16,7 +16,8 @@ import {
 } from 'workbox-strategies';
 
 const EXPLAINER_AUDIO_CACHE = 'tpack-explainer-audio-v1';
-const MAX_AUTO_SYNTH_PER_SESSION = 24;
+const MAX_AUTO_SYNTH_PER_SESSION = 6;
+const SW_FETCH_TIMEOUT_MS = 35000;
 
 interface SwAudioPrecacheItem {
   url: string;
@@ -166,6 +167,8 @@ let queuedUrls = new Set<string>();
 let activeMode: 'auto' | 'manual' = 'auto';
 let isPrecacheRunning = false;
 let abortRequested = false;
+let autoPrecachePaused = false;
+let autoResumeResolvers: Array<() => void> = [];
 let currentRunPromise: Promise<void> | null = null;
 let sessionStats = {
   done: 0,
@@ -173,6 +176,24 @@ let sessionStats = {
   cached: 0,
   failed: 0
 };
+
+function wakeAutoPausedWaiters(): void {
+  const resolvers = autoResumeResolvers;
+  autoResumeResolvers = [];
+  for (const resolve of resolvers) {
+    resolve();
+  }
+}
+
+async function waitWhileAutoPaused(): Promise<void> {
+  if (!autoPrecachePaused || activeMode !== 'auto' || abortRequested) return;
+  await Promise.race([
+    new Promise<void>((resolve) => {
+      autoResumeResolvers.push(resolve);
+    }),
+    new Promise<void>((resolve) => setTimeout(resolve, 35000))
+  ]);
+}
 
 async function broadcastToClients(message: unknown): Promise<void> {
   try {
@@ -227,25 +248,36 @@ async function fetchAndStoreAudioItem(
   cache: Cache,
   item: SwAudioPrecacheItem
 ): Promise<'cached' | 'already' | 'failed'> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), SW_FETCH_TIMEOUT_MS);
   try {
     const existing = await cache.match(item.url);
     if (existing && existing.ok) {
       return 'already';
     }
 
-    let response = await fetch(item.url, { method: 'GET' });
+    let response = await fetch(item.url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      signal: controller.signal
+    });
     if (response.status === 404) {
       response = await fetch('/api/tts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TTS-Priority': 'normal'
+        },
         body: JSON.stringify({
           text: item.text,
           voiceName: item.voiceName
-        })
+        }),
+        signal: controller.signal
       });
     }
 
-    const contentType = response.headers.get('content-type') || '';
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
     if (!response.ok || !contentType.includes('audio/')) {
       return 'failed';
     }
@@ -268,6 +300,8 @@ async function fetchAndStoreAudioItem(
     return 'cached';
   } catch {
     return 'failed';
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -322,6 +356,11 @@ async function runPrecacheQueueLoop(): Promise<void> {
         break;
       }
 
+      if (activeMode === 'auto' && autoPrecachePaused) {
+        await waitWhileAutoPaused();
+        if (abortRequested) break;
+      }
+
       if (!manifestChecked) {
         manifestChecked = true;
         // Register upcoming descriptors and discover which files are already on server disk
@@ -335,6 +374,11 @@ async function runPrecacheQueueLoop(): Promise<void> {
         if (uncachedCandidates.length > 0) {
           serverCachedMap = await registerManifestBatch(uncachedCandidates);
         }
+      }
+
+      if (activeMode === 'auto' && autoPrecachePaused) {
+        await waitWhileAutoPaused();
+        if (abortRequested) break;
       }
 
       const item = precacheQueue.shift();
@@ -390,13 +434,13 @@ async function runPrecacheQueueLoop(): Promise<void> {
         ...sessionStats
       });
 
-      // Gentle pacing to avoid saturating low-bandwidth networks
+      // Gentle pacing to avoid saturating low-bandwidth networks or Gemini TTS quotas
       if (!abortRequested && precacheQueue.length > 0) {
         const delayMs = isAlreadyOnServer
           ? 35
           : activeMode === 'manual'
             ? 120
-            : 360;
+            : 750;
         await new Promise((resolve) => setTimeout(resolve, delayMs));
       }
     }
@@ -406,6 +450,8 @@ async function runPrecacheQueueLoop(): Promise<void> {
     precacheQueue = [];
     queuedUrls.clear();
     activeMode = 'auto';
+    autoPrecachePaused = false;
+    wakeAutoPausedWaiters();
     await broadcastToClients({
       type: 'AUDIO_PRECACHE_PROGRESS',
       active: false,
@@ -443,6 +489,10 @@ sw.addEventListener('message', (event) => {
     const items = Array.isArray(payload.items) ? payload.items : [];
     if (items.length === 0) return;
 
+    if (mode === 'manual') {
+      autoPrecachePaused = false;
+      wakeAutoPausedWaiters();
+    }
     if (!isPrecacheRunning) {
       sessionStats = { done: 0, total: 0, cached: 0, failed: 0 };
     }
@@ -455,8 +505,21 @@ sw.addEventListener('message', (event) => {
     return;
   }
 
+  if (payload.type === 'PAUSE_AUDIO_PRECACHE') {
+    autoPrecachePaused = true;
+    return;
+  }
+
+  if (payload.type === 'RESUME_AUDIO_PRECACHE') {
+    autoPrecachePaused = false;
+    wakeAutoPausedWaiters();
+    return;
+  }
+
   if (payload.type === 'ABORT_AUDIO_PRECACHE') {
     abortRequested = true;
+    autoPrecachePaused = false;
+    wakeAutoPausedWaiters();
     precacheQueue = [];
     queuedUrls.clear();
     return;

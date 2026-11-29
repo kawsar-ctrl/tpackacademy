@@ -179,6 +179,61 @@ async function writeDiskTtsCache(hash: string, wavBuffer: Buffer): Promise<void>
   }
 }
 
+const MAX_CONCURRENT_GEMINI_TTS = 2;
+const GEMINI_TTS_TIMEOUT_MS = 30000;
+
+interface TtsQueueWaiter {
+  priority: 'high' | 'normal';
+  resolve: () => void;
+}
+
+let activeGeminiTtsCount = 0;
+const ttsSlotWaiters: TtsQueueWaiter[] = [];
+
+function acquireGeminiTtsSlot(priority: 'high' | 'normal'): Promise<void> {
+  if (activeGeminiTtsCount < MAX_CONCURRENT_GEMINI_TTS) {
+    activeGeminiTtsCount += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const waiter: TtsQueueWaiter = { priority, resolve };
+    if (priority === 'high') {
+      // Insert high-priority interactive requests ahead of normal background precache requests
+      const firstNormalIdx = ttsSlotWaiters.findIndex(
+        (w) => w.priority !== 'high'
+      );
+      if (firstNormalIdx === -1) {
+        ttsSlotWaiters.push(waiter);
+      } else {
+        ttsSlotWaiters.splice(firstNormalIdx, 0, waiter);
+      }
+    } else {
+      ttsSlotWaiters.push(waiter);
+    }
+  });
+}
+
+function releaseGeminiTtsSlot(): void {
+  const next = ttsSlotWaiters.shift();
+  if (next) {
+    next.resolve();
+    return;
+  }
+  activeGeminiTtsCount = Math.max(0, activeGeminiTtsCount - 1);
+}
+
+async function runWithGeminiTtsSlot<T>(
+  priority: 'high' | 'normal',
+  fn: () => Promise<T>
+): Promise<T> {
+  await acquireGeminiTtsSlot(priority);
+  try {
+    return await fn();
+  } finally {
+    releaseGeminiTtsSlot();
+  }
+}
+
 async function synthesizeBengaliTtsWithRetry(
   ai: GoogleGenAI,
   voiceName: string,
@@ -186,32 +241,40 @@ async function synthesizeBengaliTtsWithRetry(
 ): Promise<Buffer> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: rawText,
-                speechMetadata: {
-                  style:
-                    'Warm, articulate, friendly Bangladeshi Bengali educator narrating a teacher training explainer video in natural, fluent Bengali with clear pronunciation and steady classroom pacing.'
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: rawText,
+                  speechMetadata: {
+                    style:
+                      'Warm, articulate, friendly Bangladeshi Bengali educator narrating a teacher training explainer video in natural, fluent Bengali with clear pronunciation and steady classroom pacing.'
+                  }
                 }
+              ]
+            }
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName }
               }
-            ]
-          }
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName }
             }
           }
-        }
-      });
+        }),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new Error('Gemini TTS synthesis timed out'));
+          }, GEMINI_TTS_TIMEOUT_MS);
+        })
+      ]);
 
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -222,6 +285,10 @@ async function synthesizeBengaliTtsWithRetry(
       lastError = new Error('Empty audio payload from TTS model');
     } catch (err) {
       lastError = err;
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
     }
 
     if (attempt === 0) {
@@ -827,7 +894,8 @@ Rules:
 
   const resolveTtsWavBuffer = async (
     voiceName: string,
-    rawText: string
+    rawText: string,
+    priority: 'high' | 'normal' = 'normal'
   ): Promise<{
     wavBuffer: Buffer;
     cacheHeader: 'memory' | 'disk' | 'generated';
@@ -874,7 +942,9 @@ Rules:
     let pending = inflightTtsGenerations.get(digestKey);
     if (!pending) {
       const ai = createGeminiClient(apiKey);
-      pending = synthesizeBengaliTtsWithRetry(ai, voiceName, rawText)
+      pending = runWithGeminiTtsSlot(priority, () =>
+        synthesizeBengaliTtsWithRetry(ai, voiceName, rawText)
+      )
         .then((wavBuffer) => {
           setCachedAudio(digestKey, wavBuffer);
           void writeDiskTtsCache(digestKey, wavBuffer);
@@ -932,7 +1002,13 @@ Rules:
         return;
       }
 
-      const resolved = await resolveTtsWavBuffer(voiceName, textToSynthesize);
+      const priority =
+        req.headers['x-tts-priority'] === 'high' ? 'high' : 'normal';
+      const resolved = await resolveTtsWavBuffer(
+        voiceName,
+        textToSynthesize,
+        priority
+      );
       sendWavWithRangeSupport(
         req,
         res,
@@ -974,8 +1050,10 @@ Rules:
       const requestedVoice =
         typeof body?.voiceName === 'string' ? body.voiceName.trim() : 'Kore';
       const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
+      const priority =
+        req.headers['x-tts-priority'] === 'high' ? 'high' : 'normal';
 
-      const resolved = await resolveTtsWavBuffer(voiceName, rawText);
+      const resolved = await resolveTtsWavBuffer(voiceName, rawText, priority);
       sendWavWithRangeSupport(
         req,
         res,

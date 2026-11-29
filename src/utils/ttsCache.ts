@@ -9,7 +9,7 @@ export const EXPLAINER_AUDIO_CACHE_NAME = 'tpack-explainer-audio-v1';
 
 const MAX_CACHED_SCENES = 500;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024; // 200 MB safe browser quota cap
-const DEFAULT_FETCH_TIMEOUT_MS = 15000;
+const DEFAULT_FETCH_TIMEOUT_MS = 35000;
 
 export type TtsVoiceName = 'Kore' | 'Zephyr' | 'Puck';
 
@@ -454,6 +454,7 @@ async function requestTtsFromServerWithRetry(
   narrationText: string,
   voiceName: string,
   timeoutMs: number,
+  priority: 'high' | 'normal' = 'high',
   externalSignal?: AbortSignal
 ): Promise<Blob> {
   let lastError: unknown = null;
@@ -469,27 +470,23 @@ async function requestTtsFromServerWithRetry(
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      // Try canonical GET endpoint first so Service Worker CacheFirst intercepts & stores it
-      const canonicalUrl = getCanonicalTtsAudioUrl(voiceName, narrationText);
-      let response = await fetch(canonicalUrl, {
-        method: 'GET',
+      // Local SW CacheStorage and IndexedDB were already checked in getCachedTtsBlob,
+      // so go directly to POST /api/tts on cache misses to avoid a wasted 404 roundtrip.
+      const response = await fetch('/api/tts', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TTS-Priority': priority
+        },
+        body: JSON.stringify({
+          text: narrationText,
+          voiceName
+        }),
         signal: controller.signal
       });
 
-      // If not yet registered on server, fall back to POST /api/tts
-      if (response.status === 404) {
-        response = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: narrationText,
-            voiceName
-          }),
-          signal: controller.signal
-        });
-      }
-
-      const contentType = response.headers.get('content-type') || '';
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
       if (response.ok && contentType.includes('audio/')) {
         const blob = await response.blob();
@@ -502,13 +499,17 @@ async function requestTtsFromServerWithRetry(
         );
       }
 
-      if (
-        response.status === 404 ||
-        (response.ok && !contentType.includes('application/json'))
-      ) {
+      if (response.status === 404) {
         throw new TtsFetchError(
           'STATIC_FALLBACK',
-          'সার্ভার টিটিএস অনুপস্থিত, ব্রাউজার ভয়েস ব্যবহৃত হচ্ছে।'
+          'সার্ভার টিটিএস অনুপস্থিত, বাংলা সাবটাইটেল সক্রিয় রয়েছে।'
+        );
+      }
+
+      if (response.ok && !contentType.includes('application/json')) {
+        throw new TtsFetchError(
+          'SERVER_UNAVAILABLE',
+          'সার্ভার থেকে অডিওর বদলে অপ্রত্যাশিত পেজ এসেছে — পুনরায় চেষ্টা করুন।'
         );
       }
 
@@ -577,6 +578,7 @@ export async function fetchSceneTtsAudioBlob(params: {
   lessonId: string;
   courseId: string;
   timeoutMs?: number;
+  priority?: 'high' | 'normal';
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; source: 'indexeddb' | 'network' }> {
   const {
@@ -585,6 +587,7 @@ export async function fetchSceneTtsAudioBlob(params: {
     lessonId,
     courseId,
     timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+    priority = 'high',
     signal
   } = params;
 
@@ -608,6 +611,7 @@ export async function fetchSceneTtsAudioBlob(params: {
       scene.narrationText,
       voiceName,
       timeoutMs,
+      priority,
       signal
     )
       .then((blob) => {
@@ -667,6 +671,7 @@ export async function prefetchLessonTtsAudio(params: {
             voiceName,
             lessonId: lesson.id,
             courseId: course?.id ?? 'unknown',
+            priority: 'normal',
             signal
           });
           cached += 1;
@@ -732,6 +737,7 @@ export async function prefetchCoursesTtsAudio(params: {
             voiceName,
             lessonId: lesson.id,
             courseId: course.id,
+            priority: 'normal',
             signal
           });
           cached += 1;

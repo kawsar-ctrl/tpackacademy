@@ -47,6 +47,8 @@ import {
   type TtsVoiceName
 } from '../utils/ttsCache';
 import {
+  pauseSwAutoPrecache,
+  resumeSwAutoPrecache,
   subscribeSwAudioPrecacheProgress,
   triggerLessonSwAudioPrecache
 } from '../utils/swAudioPrecache';
@@ -323,6 +325,9 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
   const speechFallbackActiveRef = useRef(false);
   const speechAbortRef = useRef<(() => void) | null>(null);
   const lessonPrefetchAbortRef = useRef<AbortController | null>(null);
+  const activePlaybackFetchCountRef = useRef(0);
+  const autoRetryDoneScenesRef = useRef<Set<string>>(new Set());
+  const autoRetryTimerRef = useRef<number | null>(null);
 
   const scenes = useMemo<ExplainerScene[]>(
     () => buildLessonExplainerScenes(lesson, course),
@@ -368,6 +373,10 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
   }, []);
 
   const stopAllAudio = useCallback(() => {
+    if (autoRetryTimerRef.current !== null) {
+      window.clearTimeout(autoRetryTimerRef.current);
+      autoRetryTimerRef.current = null;
+    }
     if (speechAbortRef.current) {
       speechAbortRef.current();
       speechAbortRef.current = null;
@@ -466,12 +475,17 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
         url: string;
         source: 'ram' | 'indexeddb' | 'network';
       }> => {
+        activePlaybackFetchCountRef.current += 1;
+        if (activePlaybackFetchCountRef.current === 1) {
+          void pauseSwAutoPrecache();
+        }
         try {
           const { blob, source } = await fetchSceneTtsAudioBlob({
             scene,
             voiceName: voice,
             lessonId: lesson.id,
-            courseId: course?.id ?? 'unknown'
+            courseId: course?.id ?? 'unknown',
+            priority: 'high'
           });
           const objectUrl = URL.createObjectURL(blob);
           audioUrlCacheRef.current.set(cacheKey, objectUrl);
@@ -481,6 +495,13 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
           return { kind: 'audio', url: objectUrl, source };
         } finally {
           inflightFetchRef.current.delete(cacheKey);
+          activePlaybackFetchCountRef.current = Math.max(
+            0,
+            activePlaybackFetchCountRef.current - 1
+          );
+          if (activePlaybackFetchCountRef.current === 0) {
+            void resumeSwAutoPrecache();
+          }
         }
       })();
 
@@ -545,6 +566,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
   // Reset playback and load saved checkpoint/watched state when switching lessons
   useEffect(() => {
     lessonPrefetchAbortRef.current?.abort();
+    autoRetryDoneScenesRef.current.clear();
     setIsPrefetchingLesson(false);
     setPrefetchProgress(null);
     setIsPlaying(false);
@@ -795,7 +817,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
 
     const swTimer = window.setTimeout(() => {
       void triggerLessonSwAudioPrecache(lesson, course, voiceName, nextLesson);
-    }, 350);
+    }, 3000);
 
     const unsubscribe = subscribeSwAudioPrecacheProgress((progress) => {
       if (progress.lastLessonId === lesson.id || !progress.active) {
@@ -862,10 +884,33 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     const startSpeechFallback = (reason: 'offline' | 'api-error') => {
       if (cancelled) return;
 
-      const noticeText =
+      const sceneRetryKey = `${lesson.id}::${voiceName}::${activeScene.id}`;
+      const canAutoRetry =
+        reason === 'api-error' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        !autoRetryDoneScenesRef.current.has(sceneRetryKey);
+
+      const scheduleAutoRetryOnce = () => {
+        if (!canAutoRetry) return false;
+        autoRetryDoneScenesRef.current.add(sceneRetryKey);
+        if (autoRetryTimerRef.current !== null) {
+          window.clearTimeout(autoRetryTimerRef.current);
+        }
+        autoRetryTimerRef.current = window.setTimeout(() => {
+          autoRetryTimerRef.current = null;
+          if (!cancelled) {
+            setAudioRetryNonce((n) => n + 1);
+          }
+        }, 3500);
+        return true;
+      };
+
+      const subtitleOnlyNotice =
         reason === 'offline'
-          ? 'অফলাইন মোড: এই লেসনের ভয়েস এখনো সেভ করা নেই — ব্রাউজার ভয়েস ও সাবটাইটেলসহ চলছে।'
-          : 'সার্ভার ভয়েস সাময়িকভাবে পাওয়া যায়নি — ব্রাউজার ভয়েস ও সাবটাইটেলসহ চলছে।';
+          ? 'অফলাইন মোড: এই ব্রাউজারে স্থানীয় বাংলা ভয়েস নেই — সাবটাইটেলসহ ভিডিও চলছে (অনলাইনে “অফলাইনে ভয়েস সেভ” করুন)।'
+          : canAutoRetry
+            ? 'বাংলা সার্ভার ভয়েস লোড হচ্ছে — সাবটাইটেলসহ চলছে, স্বয়ংক্রিয়ভাবে পুনরায় চেষ্টা করা হচ্ছে…'
+            : 'বাংলা ভয়েস এই মুহূর্তে লোড হয়নি — সাবটাইটেলসহ ভিডিও চলছে, “পুনরায় চেষ্টা” চাপুন।';
 
       if (
         typeof window === 'undefined' ||
@@ -877,17 +922,13 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
         setIsAudioLoading(false);
         setIsSpeaking(false);
         setAudioSyncedSceneId(null);
-        setVoiceNotice(
-          reason === 'offline'
-            ? 'অফলাইন মোড: এই লেসনের ভয়েস এখনো ডিভাইসে সেভ করা নেই — সাবটাইটেলসহ ভিডিও চলছে।'
-            : 'ভয়েস অডিও পাওয়া যায়নি — সাবটাইটেলসহ ভিডিও চলছে।'
-        );
+        scheduleAutoRetryOnce();
+        setVoiceNotice(subtitleOnlyNotice);
         return;
       }
 
       setIsAudioLoading(false);
       setAudioSyncedSceneId(null);
-      setVoiceNotice(noticeText);
 
       let fallbackAborted = false;
       let startWatchdogId: number | null = null;
@@ -924,7 +965,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
             resolve(window.speechSynthesis.getVoices());
           };
           window.speechSynthesis.addEventListener?.('voiceschanged', finish);
-          window.setTimeout(finish, 350);
+          window.setTimeout(finish, 800);
         });
       };
 
@@ -935,19 +976,26 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
         const bnVoice =
           voices.find((v) => v.lang.toLowerCase().startsWith('bn-bd')) ??
           voices.find((v) => v.lang.toLowerCase().startsWith('bn')) ??
+          voices.find((v) => /bengali|bangla|বাংলা/i.test(v.name)) ??
           null;
 
-        // If browser has NO Bengali TTS voice offline (common on Linux/fresh profiles),
-        // don't attempt garbled fallback or freeze timeline — run smooth subtitle mode.
-        if (!bnVoice && voices.length > 0 && reason === 'offline') {
+        // CRITICAL: Never allow speechSynthesis to fall back to an English voice on fresh Chrome profiles.
+        // If no native Bengali voice exists in this browser, run clean Bengali subtitle mode (+ 1 auto-retry when online).
+        if (!bnVoice) {
+          window.speechSynthesis.cancel();
           usingSpeechFallbackRef.current = false;
           speechFallbackActiveRef.current = false;
           setIsSpeaking(false);
-          setVoiceNotice(
-            'অফলাইন মোড: এই ব্রাউজারে স্থানীয় বাংলা ভয়েস নেই — সাবটাইটেলসহ ভিডিও চলছে (অনলাইনে “অফলাইনে ভয়েস সেভ” করুন)।'
-          );
+          scheduleAutoRetryOnce();
+          setVoiceNotice(subtitleOnlyNotice);
           return;
         }
+
+        setVoiceNotice(
+          reason === 'offline'
+            ? 'অফলাইন মোড: এই লেসনের ভয়েস এখনো সেভ করা নেই — ব্রাউজার বাংলা ভয়েস ও সাবটাইটেলসহ চলছে।'
+            : 'সার্ভার ভয়েস সাময়িকভাবে পাওয়া যায়নি — ব্রাউজার বাংলা ভয়েস ও সাবটাইটেলসহ চলছে।'
+        );
 
         // Split by Bengali/standard sentence boundaries so Chrome never silently drops long utterances
         const sentences = activeScene.narrationText
@@ -995,12 +1043,8 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
 
           try {
             const utterance = new SpeechSynthesisUtterance(queue[idx]);
-            if (bnVoice) {
-              utterance.voice = bnVoice;
-              utterance.lang = bnVoice.lang;
-            } else {
-              utterance.lang = 'bn-BD';
-            }
+            utterance.voice = bnVoice;
+            utterance.lang = bnVoice.lang || 'bn-BD';
             utterance.rate = playbackRate;
             utterance.pitch = 1;
 
@@ -1138,6 +1182,10 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
 
     return () => {
       cancelled = true;
+      if (autoRetryTimerRef.current !== null) {
+        window.clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
       if (speechAbortRef.current) {
         speechAbortRef.current();
         speechAbortRef.current = null;
@@ -1155,6 +1203,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     activeScene,
     scenes,
     voiceName,
+    lesson.id,
     lesson.durationSec,
     audioRetryNonce,
     fetchSceneAudioUrl,
