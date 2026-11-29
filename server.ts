@@ -16,6 +16,8 @@ const TTS_DISK_CACHE_DIR = path.resolve(process.cwd(), '.tts-cache');
 
 const ttsAudioCache = new Map<string, Buffer>();
 const inflightTtsGenerations = new Map<string, Promise<Buffer>>();
+const ttsTextRegistry = new Map<string, { voiceName: string; text: string }>();
+const MAX_TEXT_REGISTRY_ENTRIES = 2000;
 
 const EPHEMERAL_PAYMENT_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -57,6 +59,38 @@ function pruneOldCheckoutSessions() {
   }
 }
 
+function hashTextDigest(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
+    .toString(16)
+    .padStart(8, '0')}`;
+}
+
+function getDigestKey(voiceName: string, digest: string): string {
+  return `${voiceName}_${digest}`;
+}
+
+function registerTtsDescriptor(voiceName: string, text: string): string {
+  const digest = hashTextDigest(text);
+  const key = getDigestKey(voiceName, digest);
+  if (!ttsTextRegistry.has(key)) {
+    if (ttsTextRegistry.size >= MAX_TEXT_REGISTRY_ENTRIES) {
+      const oldest = ttsTextRegistry.keys().next().value;
+      if (oldest) ttsTextRegistry.delete(oldest);
+    }
+    ttsTextRegistry.set(key, { voiceName, text });
+  }
+  return digest;
+}
+
 function getTtsHash(voiceName: string, text: string): string {
   return crypto
     .createHash('sha256')
@@ -85,9 +119,9 @@ function setCachedAudio(key: string, buffer: Buffer) {
   ttsAudioCache.set(key, buffer);
 }
 
-async function readDiskTtsCache(hash: string): Promise<Buffer | null> {
+async function readDiskTtsCache(cacheFileStem: string): Promise<Buffer | null> {
   try {
-    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hash}.wav`);
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${cacheFileStem}.wav`);
     const data = await fs.promises.readFile(filePath);
     if (data.length <= 44) return null;
     // Touch mtime for LRU pruning without awaiting
@@ -96,6 +130,16 @@ async function readDiskTtsCache(hash: string): Promise<Buffer | null> {
     return data;
   } catch {
     return null;
+  }
+}
+
+async function hasDiskTtsCache(cacheFileStem: string): Promise<boolean> {
+  try {
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${cacheFileStem}.wav`);
+    const st = await fs.promises.stat(filePath);
+    return st.size > 44;
+  } catch {
+    return false;
   }
 }
 
@@ -482,6 +526,48 @@ Rules:
     }
   );
 
+  app.post(
+    '/api/tts/manifest',
+    express.json({ limit: '512kb' }),
+    async (req: Request, res: Response) => {
+      try {
+        const body = req.body as { items?: unknown } | undefined;
+        const rawItems = Array.isArray(body?.items) ? body.items.slice(0, 150) : [];
+        const resolved = await Promise.all(
+          rawItems.map(async (entry) => {
+            const item = entry as { text?: unknown; voiceName?: unknown } | undefined;
+            const text = typeof item?.text === 'string' ? item.text.trim() : '';
+            if (!text || text.length > MAX_TTS_TEXT_LENGTH) return null;
+            const requestedVoice =
+              typeof item?.voiceName === 'string' ? item.voiceName.trim() : 'Kore';
+            const voiceName = ALLOWED_VOICES.has(requestedVoice)
+              ? requestedVoice
+              : 'Kore';
+            const digest = registerTtsDescriptor(voiceName, text);
+            const digestKey = getDigestKey(voiceName, digest);
+            const legacyHash = getTtsHash(voiceName, text);
+            const cached =
+              Boolean(getCachedAudioFromMemory(digestKey)) ||
+              Boolean(getCachedAudioFromMemory(legacyHash)) ||
+              (await hasDiskTtsCache(digestKey)) ||
+              (await hasDiskTtsCache(legacyHash));
+            return {
+              digest,
+              voiceName,
+              url: `/api/tts/audio/${encodeURIComponent(voiceName)}/${digest}.wav`,
+              cached
+            };
+          })
+        );
+        res.json({
+          items: resolved.filter(Boolean)
+        });
+      } catch {
+        res.status(400).json({ error: 'Invalid TTS manifest payload' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -696,6 +782,180 @@ Rules:
     }
   });
 
+  const sendWavWithRangeSupport = (
+    req: Request,
+    res: Response,
+    wavBuffer: Buffer,
+    cacheHeader: string,
+    audioUrlPath: string,
+    immutable = false
+  ) => {
+    const total = wavBuffer.length;
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader(
+      'Cache-Control',
+      immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=86400'
+    );
+    res.setHeader('X-TTS-Cache', cacheHeader);
+    res.setHeader('X-TTS-Audio-URL', audioUrlPath);
+
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+      const start = startStr ? Number.parseInt(startStr, 10) : 0;
+      const end = endStr ? Number.parseInt(endStr, 10) : total - 1;
+      if (
+        Number.isFinite(start) &&
+        Number.isFinite(end) &&
+        start >= 0 &&
+        end >= start &&
+        end < total
+      ) {
+        const chunk = wavBuffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.send(chunk);
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(total));
+    res.send(wavBuffer);
+  };
+
+  const resolveTtsWavBuffer = async (
+    voiceName: string,
+    rawText: string
+  ): Promise<{
+    wavBuffer: Buffer;
+    cacheHeader: 'memory' | 'disk' | 'generated';
+    digest: string;
+    audioUrlPath: string;
+  }> => {
+    const digest = registerTtsDescriptor(voiceName, rawText);
+    const digestKey = getDigestKey(voiceName, digest);
+    const legacyHash = getTtsHash(voiceName, rawText);
+    const audioUrlPath = `/api/tts/audio/${encodeURIComponent(voiceName)}/${digest}.wav`;
+
+    const memCached =
+      getCachedAudioFromMemory(digestKey) ?? getCachedAudioFromMemory(legacyHash);
+    if (memCached) {
+      return {
+        wavBuffer: memCached,
+        cacheHeader: 'memory',
+        digest,
+        audioUrlPath
+      };
+    }
+
+    const diskCached =
+      (await readDiskTtsCache(digestKey)) ?? (await readDiskTtsCache(legacyHash));
+    if (diskCached) {
+      setCachedAudio(digestKey, diskCached);
+      return {
+        wavBuffer: diskCached,
+        cacheHeader: 'disk',
+        digest,
+        audioUrlPath
+      };
+    }
+
+    const apiKey = getConfiguredApiKey();
+    if (!apiKey) {
+      const err = new Error(
+        'সার্ভারে GEMINI_API_KEY যুক্ত করা নেই। অনুগ্রহ করে AI Studio Secrets-এ GEMINI_API_KEY সেট করুন।'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 503;
+      throw err;
+    }
+
+    let pending = inflightTtsGenerations.get(digestKey);
+    if (!pending) {
+      const ai = createGeminiClient(apiKey);
+      pending = synthesizeBengaliTtsWithRetry(ai, voiceName, rawText)
+        .then((wavBuffer) => {
+          setCachedAudio(digestKey, wavBuffer);
+          void writeDiskTtsCache(digestKey, wavBuffer);
+          return wavBuffer;
+        })
+        .finally(() => {
+          inflightTtsGenerations.delete(digestKey);
+        });
+      inflightTtsGenerations.set(digestKey, pending);
+    }
+
+    const wavBuffer = await pending;
+    return {
+      wavBuffer,
+      cacheHeader: 'generated',
+      digest,
+      audioUrlPath
+    };
+  };
+
+  app.get('/api/tts/audio/:voice/:fileName', async (req: Request, res: Response) => {
+    try {
+      const voiceName = typeof req.params.voice === 'string' ? req.params.voice.trim() : '';
+      const fileName = typeof req.params.fileName === 'string' ? req.params.fileName.trim() : '';
+      const match = /^([a-f0-9]{16})\.wav$/i.exec(fileName);
+      if (!ALLOWED_VOICES.has(voiceName) || !match) {
+        res.status(400).json({ error: 'Invalid audio asset path.' });
+        return;
+      }
+
+      const digest = match[1].toLowerCase();
+      const digestKey = getDigestKey(voiceName, digest);
+      const audioUrlPath = `/api/tts/audio/${encodeURIComponent(voiceName)}/${digest}.wav`;
+
+      const memCached = getCachedAudioFromMemory(digestKey);
+      if (memCached) {
+        sendWavWithRangeSupport(req, res, memCached, 'memory', audioUrlPath, true);
+        return;
+      }
+
+      const diskCached = await readDiskTtsCache(digestKey);
+      if (diskCached) {
+        setCachedAudio(digestKey, diskCached);
+        sendWavWithRangeSupport(req, res, diskCached, 'disk', audioUrlPath, true);
+        return;
+      }
+
+      const registered = ttsTextRegistry.get(digestKey);
+      const queryText =
+        typeof req.query.text === 'string' ? req.query.text.trim() : '';
+      const textToSynthesize = registered?.text || queryText;
+
+      if (!textToSynthesize || textToSynthesize.length > MAX_TTS_TEXT_LENGTH) {
+        res.status(404).json({ error: 'Audio descriptor not registered.' });
+        return;
+      }
+
+      const resolved = await resolveTtsWavBuffer(voiceName, textToSynthesize);
+      sendWavWithRangeSupport(
+        req,
+        res,
+        resolved.wavBuffer,
+        resolved.cacheHeader,
+        resolved.audioUrlPath,
+        true
+      );
+    } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: number })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 502;
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'অজানা সার্ভার ত্রুটি';
+      res.status(statusCode).json({
+        error: `বাংলা ভয়েস তৈরি করতে সমস্যা হয়েছে: ${message}`
+      });
+    }
+  });
+
   app.post('/api/tts', async (req: Request, res: Response) => {
     try {
       const body = req.body as { text?: unknown; voiceName?: unknown } | undefined;
@@ -715,63 +975,26 @@ Rules:
         typeof body?.voiceName === 'string' ? body.voiceName.trim() : 'Kore';
       const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Kore';
 
-      const cacheHash = getTtsHash(voiceName, rawText);
-      const memCached = getCachedAudioFromMemory(cacheHash);
-      if (memCached) {
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        res.setHeader('X-TTS-Cache', 'memory');
-        res.send(memCached);
-        return;
-      }
-
-      const diskCached = await readDiskTtsCache(cacheHash);
-      if (diskCached) {
-        setCachedAudio(cacheHash, diskCached);
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-        res.setHeader('X-TTS-Cache', 'disk');
-        res.send(diskCached);
-        return;
-      }
-
-      const apiKey = getConfiguredApiKey();
-      if (!apiKey) {
-        res.status(503).json({
-          error:
-            'সার্ভারে GEMINI_API_KEY যুক্ত করা নেই। অনুগ্রহ করে AI Studio Secrets-এ GEMINI_API_KEY সেট করুন।'
-        });
-        return;
-      }
-
-      let pending = inflightTtsGenerations.get(cacheHash);
-      if (!pending) {
-        const ai = createGeminiClient(apiKey);
-        pending = synthesizeBengaliTtsWithRetry(ai, voiceName, rawText)
-          .then((wavBuffer) => {
-            setCachedAudio(cacheHash, wavBuffer);
-            void writeDiskTtsCache(cacheHash, wavBuffer);
-            return wavBuffer;
-          })
-          .finally(() => {
-            inflightTtsGenerations.delete(cacheHash);
-          });
-        inflightTtsGenerations.set(cacheHash, pending);
-      }
-
-      const wavBuffer = await pending;
-
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('X-TTS-Cache', 'generated');
-      res.send(wavBuffer);
+      const resolved = await resolveTtsWavBuffer(voiceName, rawText);
+      sendWavWithRangeSupport(
+        req,
+        res,
+        resolved.wavBuffer,
+        resolved.cacheHeader,
+        resolved.audioUrlPath,
+        false
+      );
     } catch (error) {
+      const statusCode =
+        typeof (error as { statusCode?: number })?.statusCode === 'number'
+          ? (error as { statusCode: number }).statusCode
+          : 502;
       const message =
         error instanceof Error && error.message
           ? error.message
           : 'অজানা সার্ভার ত্রুটি';
       console.error('Gemini TTS error:', message);
-      res.status(502).json({
+      res.status(statusCode).json({
         error: `বাংলা ভয়েস তৈরি করতে সমস্যা হয়েছে: ${message}`
       });
     }

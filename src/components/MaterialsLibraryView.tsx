@@ -30,6 +30,11 @@ import {
   getTotalCachedTtsStats,
   prefetchCoursesTtsAudio
 } from '../utils/ttsCache';
+import {
+  abortSwAudioPrecache,
+  subscribeSwAudioPrecacheProgress,
+  triggerFullLibrarySwAudioPrecache
+} from '../utils/swAudioPrecache';
 import { ACADEMIES } from '../data/academiesData';
 
 interface MaterialsLibraryViewProps {
@@ -183,20 +188,49 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
 
   useEffect(() => {
     let active = true;
-    void getTotalCachedTtsStats().then((stats) => {
+    const voiceName = getSavedTtsVoicePreference();
+    void getTotalCachedTtsStats(courses, voiceName).then((stats) => {
       if (active) {
         setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
       }
     });
+    const unsubscribe = subscribeSwAudioPrecacheProgress((progress) => {
+      if (!active) return;
+      if (progress.mode === 'manual') {
+        if (progress.active) {
+          setVoiceCaching(true);
+          setVoiceCacheProgress({
+            done: progress.done,
+            total: progress.total
+          });
+        } else {
+          setVoiceCaching(false);
+          setVoiceCacheProgress(null);
+          void getTotalCachedTtsStats(courses, voiceName).then((stats) => {
+            if (active) {
+              setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
+            }
+          });
+        }
+      } else if (!progress.active) {
+        void getTotalCachedTtsStats(courses, voiceName).then((stats) => {
+          if (active) {
+            setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
+          }
+        });
+      }
+    });
     return () => {
       active = false;
+      unsubscribe();
       voicePrefetchAbortRef.current?.abort();
     };
-  }, []);
+  }, [courses]);
 
   const handleSaveOfflineVoicePack = async () => {
     if (voiceCaching) {
       voicePrefetchAbortRef.current?.abort();
+      await abortSwAudioPrecache();
       setVoiceCaching(false);
       setVoiceCacheProgress(null);
       return;
@@ -205,14 +239,21 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
       return;
     }
 
-    const controller = new AbortController();
-    voicePrefetchAbortRef.current = controller;
-    setVoiceCaching(true);
+    const voiceName = getSavedTtsVoicePreference();
     const totalLessons = courses.reduce((acc, c) => acc + c.lessons.length, 0);
+    setVoiceCaching(true);
     setVoiceCacheProgress({ done: 0, total: totalLessons * 4 });
 
+    const sentToSw = await triggerFullLibrarySwAudioPrecache(courses, voiceName);
+    if (sentToSw) {
+      return;
+    }
+
+    // Fallback to direct client prefetch if Service Worker is not active
+    const controller = new AbortController();
+    voicePrefetchAbortRef.current = controller;
+
     try {
-      const voiceName = getSavedTtsVoicePreference();
       await prefetchCoursesTtsAudio({
         courses,
         voiceName,
@@ -221,7 +262,7 @@ export const MaterialsLibraryView: React.FC<MaterialsLibraryViewProps> = ({
           setVoiceCacheProgress({ done, total });
         }
       });
-      const stats = await getTotalCachedTtsStats();
+      const stats = await getTotalCachedTtsStats(courses, voiceName);
       setCachedVoiceLessonsCount(stats.cachedLessonIds.length);
     } finally {
       setVoiceCaching(false);

@@ -46,6 +46,10 @@ import {
   TtsFetchError,
   type TtsVoiceName
 } from '../utils/ttsCache';
+import {
+  subscribeSwAudioPrecacheProgress,
+  triggerLessonSwAudioPrecache
+} from '../utils/swAudioPrecache';
 
 const VIDEO_PROGRESS_STORAGE_KEY = 'tpack-video-checkpoints-v1';
 
@@ -779,11 +783,38 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     }
   }, [playbackRate]);
 
-  // Automatically pre-cache all scenes of active lesson in background once playing starts
+  // Proactively instruct Service Worker to precache current + next lesson audio files on mount & play
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const currentIdx = course?.lessons.findIndex((l) => l.id === lesson.id) ?? -1;
+    const nextLesson =
+      currentIdx >= 0 && course
+        ? course.lessons[currentIdx + 1]
+        : undefined;
+
+    const swTimer = window.setTimeout(() => {
+      void triggerLessonSwAudioPrecache(lesson, course, voiceName, nextLesson);
+    }, 350);
+
+    const unsubscribe = subscribeSwAudioPrecacheProgress((progress) => {
+      if (progress.lastLessonId === lesson.id || !progress.active) {
+        void refreshLessonCachedCount();
+      }
+    });
+
+    return () => {
+      window.clearTimeout(swTimer);
+      unsubscribe();
+    };
+  }, [lesson, course, voiceName, refreshLessonCachedCount]);
+
+  // Client-side fallback prefetch if Service Worker is inactive when playback starts
   useEffect(() => {
     if (!isPlaying || isMuted) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (cachedScenesCount >= scenes.length) return;
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) return;
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => {

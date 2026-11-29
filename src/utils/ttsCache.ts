@@ -5,9 +5,10 @@ const DB_NAME = 'tpack-academy-tts-audio-v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'sceneAudio';
 const VOICE_PREF_STORAGE_KEY = 'tpack-tts-voice-v1';
+export const EXPLAINER_AUDIO_CACHE_NAME = 'tpack-explainer-audio-v1';
 
-const MAX_CACHED_SCENES = 360;
-const MAX_TOTAL_BYTES = 160 * 1024 * 1024; // 160 MB safe browser quota cap
+const MAX_CACHED_SCENES = 500;
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024; // 200 MB safe browser quota cap
 const DEFAULT_FETCH_TIMEOUT_MS = 15000;
 
 export type TtsVoiceName = 'Kore' | 'Zephyr' | 'Puck';
@@ -67,7 +68,7 @@ export function saveTtsVoicePreference(voice: TtsVoiceName): void {
  * Dual 32-bit FNV-1a hash producing a compact 16-char deterministic hex digest
  * so cache keys stay short and immediately invalidate if narration text changes.
  */
-function hashTextDigest(input: string): string {
+export function hashTextDigest(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < input.length; i++) {
@@ -80,6 +81,14 @@ function hashTextDigest(input: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
     .toString(16)
     .padStart(8, '0')}`;
+}
+
+export function getCanonicalTtsAudioUrl(
+  voiceName: string,
+  narrationText: string
+): string {
+  const digest = hashTextDigest(narrationText.trim());
+  return `/api/tts/audio/${encodeURIComponent(voiceName)}/${digest}.wav`;
 }
 
 export function buildTtsCacheKey(
@@ -112,10 +121,58 @@ function openTtsDb(): Promise<IDBDatabase> {
   });
 }
 
+async function getBlobFromSwCache(
+  voiceName: string,
+  narrationText: string
+): Promise<Blob | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const url = getCanonicalTtsAudioUrl(voiceName, narrationText);
+    const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
+    const res = await cache.match(url);
+    if (!res || !res.ok) return null;
+    const blob = await res.blob();
+    return blob.size > 100 ? blob : null;
+  } catch {
+    return null;
+  }
+}
+
+async function putBlobInSwCache(
+  voiceName: string,
+  narrationText: string,
+  blob: Blob
+): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  if (!(blob instanceof Blob) || blob.size <= 100) return;
+  try {
+    const url = getCanonicalTtsAudioUrl(voiceName, narrationText);
+    const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
+    await cache.put(
+      url,
+      new Response(blob, {
+        status: 200,
+        headers: {
+          'Content-Type': blob.type || 'audio/wav',
+          'Cache-Control': 'public, max-age=31536000, immutable'
+        }
+      })
+    );
+  } catch {
+    // Ignore CacheStorage quota errors
+  }
+}
+
 export async function getCachedTtsBlob(
   voiceName: string,
   narrationText: string
 ): Promise<Blob | null> {
+  // Check Service Worker CacheStorage first for instant offline/precached playback
+  const swBlob = await getBlobFromSwCache(voiceName, narrationText);
+  if (swBlob) {
+    return swBlob;
+  }
+
   const key = buildTtsCacheKey(voiceName, narrationText);
   try {
     const db = await openTtsDb();
@@ -137,7 +194,8 @@ export async function getCachedTtsBlob(
       return null;
     }
 
-    // Touch lastAccessedAt asynchronously for LRU retention
+    // Mirror into Service Worker CacheStorage and touch LRU asynchronously
+    void putBlobInSwCache(voiceName, narrationText, record.blob);
     void touchRecordAccessTime(record).catch(() => {});
     return record.blob;
   } catch {
@@ -252,6 +310,8 @@ export async function saveCachedTtsBlob(params: {
     blob
   };
 
+  void putBlobInSwCache(voiceName, narrationText, blob);
+
   try {
     const db = await openTtsDb();
     await new Promise<void>((resolve, reject) => {
@@ -273,68 +333,119 @@ export async function getLessonCachedSceneCount(
   voiceName: string
 ): Promise<number> {
   if (scenes.length === 0) return 0;
+
+  const swCachedFlags = new Array<boolean>(scenes.length).fill(false);
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
+      await Promise.all(
+        scenes.map(async (scene, idx) => {
+          const hit = await cache.match(
+            getCanonicalTtsAudioUrl(voiceName, scene.narrationText)
+          );
+          if (hit && hit.ok) {
+            swCachedFlags[idx] = true;
+          }
+        })
+      );
+    } catch {
+      // Ignore CacheStorage read failures
+    }
+  }
+
   try {
     const db = await openTtsDb();
     const checks = await Promise.all(
-      scenes.map(
-        (scene) =>
-          new Promise<boolean>((resolve) => {
-            const key = buildTtsCacheKey(voiceName, scene.narrationText);
-            const tx = db.transaction(STORE_NAME, 'readonly');
-            const req = tx.objectStore(STORE_NAME).count(key);
-            req.onsuccess = () => resolve((req.result ?? 0) > 0);
-            req.onerror = () => resolve(false);
-          })
-      )
+      scenes.map((scene, idx) => {
+        if (swCachedFlags[idx]) return Promise.resolve(true);
+        return new Promise<boolean>((resolve) => {
+          const key = buildTtsCacheKey(voiceName, scene.narrationText);
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).count(key);
+          req.onsuccess = () => resolve((req.result ?? 0) > 0);
+          req.onerror = () => resolve(false);
+        });
+      })
     );
     db.close();
     return checks.filter(Boolean).length;
   } catch {
-    return 0;
+    return swCachedFlags.filter(Boolean).length;
   }
 }
 
-export async function getTotalCachedTtsStats(): Promise<{
+export async function getTotalCachedTtsStats(
+  courses?: Course[],
+  voiceName?: string
+): Promise<{
   sceneCount: number;
   totalBytes: number;
   cachedLessonIds: string[];
 }> {
+  const swUrls = new Set<string>();
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
+      const keys = await cache.keys();
+      keys.forEach((req) => {
+        try {
+          swUrls.add(new URL(req.url).pathname);
+        } catch {
+          swUrls.add(req.url);
+        }
+      });
+    } catch {
+      // Ignore CacheStorage failures
+    }
+  }
+
+  const lessonSet = new Set<string>();
+  let idbSceneCount = 0;
+  let totalBytes = 0;
+
   try {
     const db = await openTtsDb();
-    const result = await new Promise<{
-      sceneCount: number;
-      totalBytes: number;
-      cachedLessonIds: string[];
-    }>((resolve) => {
-      let sceneCount = 0;
-      let totalBytes = 0;
-      const lessonSet = new Set<string>();
+    await new Promise<void>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).openCursor();
       req.onsuccess = () => {
         const cursor = req.result;
         if (cursor) {
           const val = cursor.value as CachedTtsRecord;
-          sceneCount += 1;
+          idbSceneCount += 1;
           totalBytes += val.sizeBytes || val.blob?.size || 0;
           if (val.lessonId) lessonSet.add(val.lessonId);
           cursor.continue();
         } else {
-          resolve({
-            sceneCount,
-            totalBytes,
-            cachedLessonIds: Array.from(lessonSet)
-          });
+          resolve();
         }
       };
-      req.onerror = () =>
-        resolve({ sceneCount: 0, totalBytes: 0, cachedLessonIds: [] });
+      req.onerror = () => resolve();
     });
     db.close();
-    return result;
   } catch {
-    return { sceneCount: 0, totalBytes: 0, cachedLessonIds: [] };
+    // Ignore IDB failures
   }
+
+  if (courses && voiceName && swUrls.size > 0) {
+    for (const course of courses) {
+      for (const lesson of course.lessons) {
+        const scenes = buildLessonExplainerScenes(lesson, course);
+        const allSwCached = scenes.every((s) =>
+          swUrls.has(getCanonicalTtsAudioUrl(voiceName, s.narrationText))
+        );
+        if (allSwCached) {
+          lessonSet.add(lesson.id);
+        }
+      }
+    }
+  }
+
+  return {
+    sceneCount: Math.max(idbSceneCount, swUrls.size),
+    totalBytes,
+    cachedLessonIds: Array.from(lessonSet)
+  };
 }
 
 const inflightBlobRequests = new Map<string, Promise<Blob>>();
@@ -358,15 +469,25 @@ async function requestTtsFromServerWithRetry(
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      const response = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: narrationText,
-          voiceName
-        }),
+      // Try canonical GET endpoint first so Service Worker CacheFirst intercepts & stores it
+      const canonicalUrl = getCanonicalTtsAudioUrl(voiceName, narrationText);
+      let response = await fetch(canonicalUrl, {
+        method: 'GET',
         signal: controller.signal
       });
+
+      // If not yet registered on server, fall back to POST /api/tts
+      if (response.status === 404) {
+        response = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: narrationText,
+            voiceName
+          }),
+          signal: controller.signal
+        });
+      }
 
       const contentType = response.headers.get('content-type') || '';
 
