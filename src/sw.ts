@@ -11,6 +11,7 @@ import { RangeRequestsPlugin } from 'workbox-range-requests';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import {
   CacheFirst,
+  NetworkFirst,
   NetworkOnly,
   StaleWhileRevalidate
 } from 'workbox-strategies';
@@ -90,10 +91,28 @@ const hasIndexHtmlPrecached = wbManifest.some((entry) => {
 });
 
 if (hasIndexHtmlPrecached) {
+  const precacheIndexHandler = createHandlerBoundToURL('/index.html');
+  const appShellNetworkFirst = new NetworkFirst({
+    cacheName: 'tpack-app-shell-v1',
+    networkTimeoutSeconds: 3
+  });
   registerRoute(
-    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-      denylist: [/^\/api\//]
-    })
+    new NavigationRoute(
+      async (options) => {
+        try {
+          const response = await appShellNetworkFirst.handle(options);
+          if (response && response.ok) {
+            return response;
+          }
+        } catch {
+          // Fall back to precached index.html when offline
+        }
+        return precacheIndexHandler(options);
+      },
+      {
+        denylist: [/^\/api\//]
+      }
+    )
   );
 }
 

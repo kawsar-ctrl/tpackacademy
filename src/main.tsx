@@ -7,9 +7,21 @@ import { scheduleProactiveAudioPrecache } from './utils/swAudioPrecache';
 import './index.css';
 
 if ('serviceWorker' in navigator) {
+  const hadControllerOnBoot = Boolean(navigator.serviceWorker.controller);
+  let reloadingForSwUpdate = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadControllerOnBoot || reloadingForSwUpdate) return;
+    reloadingForSwUpdate = true;
+    window.location.reload();
+  });
+
   registerSW({
     immediate: true,
-    onRegisteredSW() {
+    onRegisteredSW(_swUrl, registration) {
+      if (registration) {
+        void registration.update().catch(() => {});
+      }
       scheduleProactiveAudioPrecache(COURSES);
     }
   });

@@ -475,6 +475,7 @@ async function requestTtsFromServerWithRetry(
       const response = await fetch('/api/tts', {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
           'X-TTS-Priority': priority
@@ -502,14 +503,21 @@ async function requestTtsFromServerWithRetry(
       if (response.status === 404) {
         throw new TtsFetchError(
           'STATIC_FALLBACK',
-          'সার্ভার টিটিএস অনুপস্থিত, বাংলা সাবটাইটেল সক্রিয় রয়েছে।'
+          'এই ঠিকানায় সার্ভার টিটিএস এন্ডপয়েন্ট (/api/tts) চালু নেই — সাবটাইটেলসহ ভিডিও চলছে।'
+        );
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new TtsFetchError(
+          'SERVER_UNAVAILABLE',
+          'অন্য অ্যাকাউন্ট/প্রক্সির অনুমতির কারণে সার্ভার ভয়েস ব্লক হয়েছে — অনুগ্রহ করে শেয়ার্ড অ্যাপ বা মূল লিংকে পুনরায় লগইন করুন।'
         );
       }
 
       if (response.ok && !contentType.includes('application/json')) {
         throw new TtsFetchError(
-          'SERVER_UNAVAILABLE',
-          'সার্ভার থেকে অডিওর বদলে অপ্রত্যাশিত পেজ এসেছে — পুনরায় চেষ্টা করুন।'
+          'STATIC_FALLBACK',
+          'সার্ভার টিটিএস সাড়া না দিয়ে HTML পেজ ফিরে এসেছে — অনুগ্রহ করে অ্যাপের সার্ভার লিংক থেকে খুলুন।'
         );
       }
 

@@ -881,12 +881,20 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     setIsAudioLoading(true);
     playSoftSceneChime();
 
-    const startSpeechFallback = (reason: 'offline' | 'api-error') => {
+    const startSpeechFallback = (
+      reason: 'offline' | 'api-error',
+      errorDetail?: unknown
+    ) => {
       if (cancelled) return;
+
+      const fetchError =
+        errorDetail instanceof TtsFetchError ? errorDetail : null;
+      const isStaticHost = fetchError?.code === 'STATIC_FALLBACK';
 
       const sceneRetryKey = `${lesson.id}::${voiceName}::${activeScene.id}`;
       const canAutoRetry =
         reason === 'api-error' &&
+        !isStaticHost &&
         (typeof navigator === 'undefined' || navigator.onLine !== false) &&
         !autoRetryDoneScenesRef.current.has(sceneRetryKey);
 
@@ -908,9 +916,13 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
       const subtitleOnlyNotice =
         reason === 'offline'
           ? 'অফলাইন মোড: এই ব্রাউজারে স্থানীয় বাংলা ভয়েস নেই — সাবটাইটেলসহ ভিডিও চলছে (অনলাইনে “অফলাইনে ভয়েস সেভ” করুন)।'
-          : canAutoRetry
-            ? 'বাংলা সার্ভার ভয়েস লোড হচ্ছে — সাবটাইটেলসহ চলছে, স্বয়ংক্রিয়ভাবে পুনরায় চেষ্টা করা হচ্ছে…'
-            : 'বাংলা ভয়েস এই মুহূর্তে লোড হয়নি — সাবটাইটেলসহ ভিডিও চলছে, “পুনরায় চেষ্টা” চাপুন।';
+          : isStaticHost && fetchError?.message
+            ? fetchError.message
+            : canAutoRetry
+              ? 'বাংলা সার্ভার ভয়েস লোড হচ্ছে — সাবটাইটেলসহ চলছে, স্বয়ংক্রিয়ভাবে পুনরায় চেষ্টা করা হচ্ছে…'
+              : fetchError?.message
+                ? `${fetchError.message} — সাবটাইটেলসহ ভিডিও চলছে।`
+                : 'বাংলা ভয়েস এই মুহূর্তে লোড হয়নি — সাবটাইটেলসহ ভিডিও চলছে, “পুনরায় চেষ্টা” চাপুন।';
 
       if (
         typeof window === 'undefined' ||
@@ -1174,7 +1186,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
         const isOffline =
           (err instanceof TtsFetchError && err.code === 'OFFLINE_NOT_CACHED') ||
           (typeof navigator !== 'undefined' && navigator.onLine === false);
-        startSpeechFallback(isOffline ? 'offline' : 'api-error');
+        startSpeechFallback(isOffline ? 'offline' : 'api-error', err);
       }
     };
 
