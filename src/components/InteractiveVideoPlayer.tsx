@@ -41,6 +41,7 @@ import {
   fetchSceneTtsAudioBlob,
   getLessonCachedSceneCount,
   getSavedTtsVoicePreference,
+  invalidateCachedTtsBlob,
   prefetchLessonTtsAudio,
   saveTtsVoicePreference,
   TtsFetchError,
@@ -345,8 +346,14 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     if (audioUnlockedRef.current) return;
     try {
       const hadRealSrc =
-        Boolean(audio.src) && audio.src !== SILENT_WAV_DATA_URI;
+        Boolean(audio.src) &&
+        audio.src !== SILENT_WAV_DATA_URI &&
+        !audio.src.startsWith('data:audio/wav');
       if (!hadRealSrc) {
+        audio.onerror = null;
+        audio.onended = null;
+        audio.ontimeupdate = null;
+        audio.onloadedmetadata = null;
         audio.src = SILENT_WAV_DATA_URI;
         audio.volume = 0.01;
         const playPromise = audio.play();
@@ -453,7 +460,8 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
   const fetchSceneAudioUrl = useCallback(
     async (
       scene: ExplainerScene,
-      voice: TtsVoiceName
+      voice: TtsVoiceName,
+      priority: 'high' | 'normal' = 'high'
     ): Promise<{
       kind: 'audio';
       url: string;
@@ -485,7 +493,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
             voiceName: voice,
             lessonId: lesson.id,
             courseId: course?.id ?? 'unknown',
-            priority: 'high'
+            priority
           });
           const objectUrl = URL.createObjectURL(blob);
           audioUrlCacheRef.current.set(cacheKey, objectUrl);
@@ -1088,15 +1096,25 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
       })();
     };
 
+    const evictSceneAudioCache = (scene: ExplainerScene, voice: TtsVoiceName) => {
+      const cacheKey = `${voice}::${scene.id}::${scene.narrationText}`;
+      const oldUrl = audioUrlCacheRef.current.get(cacheKey);
+      if (oldUrl) {
+        audioUrlCacheRef.current.delete(cacheKey);
+        URL.revokeObjectURL(oldUrl);
+      }
+      void invalidateCachedTtsBlob(voice, scene.narrationText);
+    };
+
     const runSceneNarration = async () => {
       try {
-        const result = await fetchSceneAudioUrl(activeScene, voiceName);
+        const result = await fetchSceneAudioUrl(activeScene, voiceName, 'high');
         if (cancelled) return;
 
-        // Prefetch next scene audio in background for zero-gap transitions
+        // Prefetch next scene audio in background at normal priority for zero-gap transitions
         const nextScene = scenes[activeScene.index + 1];
         if (nextScene && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-          void fetchSceneAudioUrl(nextScene, voiceName).catch(() => {});
+          void fetchSceneAudioUrl(nextScene, voiceName, 'normal').catch(() => {});
         }
 
         if (!audioRef.current) {
@@ -1104,6 +1122,10 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
           audioRef.current.preload = 'auto';
         }
         const audio = audioRef.current;
+        audio.onerror = null;
+        audio.onloadedmetadata = null;
+        audio.ontimeupdate = null;
+        audio.onended = null;
         audio.pause();
         audio.volume = 1;
         audio.src = result.url;
@@ -1148,45 +1170,89 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
 
         audio.onerror = () => {
           if (cancelled) return;
+          const errCode = audio.error?.code;
+          evictSceneAudioCache(activeScene, voiceName);
           setIsAudioLoading(false);
           setIsSpeaking(false);
           setAudioSyncedSceneId(null);
-          startSpeechFallback('api-error');
+          startSpeechFallback(
+            'api-error',
+            new TtsFetchError(
+              'SERVER_UNAVAILABLE',
+              `অডিও প্লেয়ার ফাইলটি চালাতে পারেনি (কোড ${errCode ?? 'অজানা'})`
+            )
+          );
         };
 
         setAudioSyncedSceneId(activeScene.id);
         setIsAudioLoading(false);
-        try {
-          await audio.play();
-          if (!cancelled) {
-            audioUnlockedRef.current = true;
-            setNeedsAudioTap(false);
-            setIsSpeaking(true);
-          }
-        } catch (playErr) {
-          if (cancelled) return;
-          const isAutoplayBlocked =
-            playErr instanceof DOMException && playErr.name === 'NotAllowedError';
-          if (isAutoplayBlocked) {
-            // Release timeline lock so visual captions continue, and invite 1-tap audio unlock
+
+        const tryPlay = async (retriedAbort = false): Promise<void> => {
+          try {
+            await audio.play();
+            if (!cancelled) {
+              audioUnlockedRef.current = true;
+              setNeedsAudioTap(false);
+              setIsSpeaking(true);
+            }
+          } catch (playErr) {
+            if (cancelled) return;
+            const errName =
+              playErr instanceof DOMException
+                ? playErr.name
+                : playErr instanceof Error
+                  ? playErr.name
+                  : '';
+            if (errName === 'NotAllowedError') {
+              // Release timeline lock so visual captions continue, and invite 1-tap audio unlock
+              setAudioSyncedSceneId(null);
+              setIsSpeaking(false);
+              setNeedsAudioTap(true);
+              setVoiceNotice(
+                'ব্রাউজারের অটোপ্লে নীতিমালার কারণে ভয়েস সাময়িকভাবে আটকে আছে — নিচের “ভয়েস চালু করুন” বোতামে চাপ দিন।'
+              );
+              return;
+            }
+            if (errName === 'AbortError' && !retriedAbort) {
+              await new Promise((r) => window.setTimeout(r, 120));
+              if (!cancelled) {
+                await tryPlay(true);
+              }
+              return;
+            }
+            evictSceneAudioCache(activeScene, voiceName);
             setAudioSyncedSceneId(null);
-            setIsSpeaking(false);
-            setNeedsAudioTap(true);
-            setVoiceNotice(
-              'ব্রাউজারের অটোপ্লে নীতিমালার কারণে ভয়েস সাময়িকভাবে আটকে আছে — নিচের “ভয়েস চালু করুন” বোতামে চাপ দিন।'
+            const errMsg =
+              playErr instanceof Error && playErr.message
+                ? playErr.message
+                : 'ব্রাউজার অডিও প্লে করতে পারেনি';
+            startSpeechFallback(
+              'api-error',
+              new TtsFetchError(
+                'SERVER_UNAVAILABLE',
+                `অডিও প্লেব্যাক ত্রুটি (${errName || 'PlaybackError'}): ${errMsg}`
+              )
             );
-          } else {
-            setAudioSyncedSceneId(null);
-            startSpeechFallback('api-error');
           }
-        }
+        };
+
+        await tryPlay(false);
       } catch (err) {
         if (cancelled) return;
         setAudioSyncedSceneId(null);
         const isOffline =
           (err instanceof TtsFetchError && err.code === 'OFFLINE_NOT_CACHED') ||
           (typeof navigator !== 'undefined' && navigator.onLine === false);
-        startSpeechFallback(isOffline ? 'offline' : 'api-error', err);
+        const normalizedErr =
+          err instanceof TtsFetchError
+            ? err
+            : new TtsFetchError(
+                isOffline ? 'OFFLINE_NOT_CACHED' : 'NETWORK',
+                err instanceof Error && err.message
+                  ? `বাংলা ভয়েস লোড ত্রুটি: ${err.message}`
+                  : 'বাংলা ভয়েস লোড করা যায়নি।'
+              );
+        startSpeechFallback(isOffline ? 'offline' : 'api-error', normalizedErr);
       }
     };
 
@@ -2817,9 +2883,23 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
               type="button"
               onClick={() => {
                 unlockAudioPlayback();
-                setTtsError(null);
-                setVoiceNotice(null);
-                setAudioRetryNonce((n) => n + 1);
+                const cacheKey = `${voiceName}::${activeScene.id}::${activeScene.narrationText}`;
+                const oldUrl = audioUrlCacheRef.current.get(cacheKey);
+                if (oldUrl) {
+                  audioUrlCacheRef.current.delete(cacheKey);
+                  URL.revokeObjectURL(oldUrl);
+                }
+                autoRetryDoneScenesRef.current.delete(
+                  `${lesson.id}::${voiceName}::${activeScene.id}`
+                );
+                void invalidateCachedTtsBlob(
+                  voiceName,
+                  activeScene.narrationText
+                ).finally(() => {
+                  setTtsError(null);
+                  setVoiceNotice(null);
+                  setAudioRetryNonce((n) => n + 1);
+                });
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >

@@ -121,6 +121,106 @@ function openTtsDb(): Promise<IDBDatabase> {
   });
 }
 
+export async function isValidAudioBlob(blob: Blob): Promise<boolean> {
+  if (!(blob instanceof Blob) || blob.size < 128) return false;
+  try {
+    const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+    if (header.length < 12) return false;
+    // RIFF....WAVE
+    if (
+      header[0] === 0x52 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x46 &&
+      header[8] === 0x57 &&
+      header[9] === 0x41 &&
+      header[10] === 0x56 &&
+      header[11] === 0x45
+    ) {
+      return true;
+    }
+    // OggS
+    if (
+      header[0] === 0x4f &&
+      header[1] === 0x67 &&
+      header[2] === 0x67 &&
+      header[3] === 0x53
+    ) {
+      return true;
+    }
+    // fLaC
+    if (
+      header[0] === 0x66 &&
+      header[1] === 0x4c &&
+      header[2] === 0x61 &&
+      header[3] === 0x43
+    ) {
+      return true;
+    }
+    // ID3 or MP3 frame sync
+    if (
+      (header[0] === 0x49 && header[1] === 0x44 && header[2] === 0x33) ||
+      (header[0] === 0xff && (header[1] & 0xe0) === 0xe0)
+    ) {
+      return true;
+    }
+    // MP4 / M4A ('ftyp' at offset 4)
+    if (
+      header[4] === 0x66 &&
+      header[5] === 0x74 &&
+      header[6] === 0x79 &&
+      header[7] === 0x70
+    ) {
+      return true;
+    }
+    // WebM / Matroska EBML
+    if (
+      header[0] === 0x1a &&
+      header[1] === 0x45 &&
+      header[2] === 0xdf &&
+      header[3] === 0xa3
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function invalidateCachedTtsBlob(
+  voiceName: string,
+  narrationText: string
+): Promise<void> {
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const url = getCanonicalTtsAudioUrl(voiceName, narrationText);
+      const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
+      await cache.delete(url);
+    } catch {
+      // Ignore CacheStorage delete errors
+    }
+  }
+  const key = buildTtsCacheKey(voiceName, narrationText);
+  try {
+    const db = await openTtsDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // Ignore IndexedDB delete errors
+  }
+}
+
 async function getBlobFromSwCache(
   voiceName: string,
   narrationText: string
@@ -132,7 +232,11 @@ async function getBlobFromSwCache(
     const res = await cache.match(url);
     if (!res || !res.ok) return null;
     const blob = await res.blob();
-    return blob.size > 100 ? blob : null;
+    if (await isValidAudioBlob(blob)) {
+      return blob;
+    }
+    await cache.delete(url).catch(() => {});
+    return null;
   } catch {
     return null;
   }
@@ -144,7 +248,7 @@ async function putBlobInSwCache(
   blob: Blob
 ): Promise<void> {
   if (typeof window === 'undefined' || !('caches' in window)) return;
-  if (!(blob instanceof Blob) || blob.size <= 100) return;
+  if (!(await isValidAudioBlob(blob))) return;
   try {
     const url = getCanonicalTtsAudioUrl(voiceName, narrationText);
     const cache = await window.caches.open(EXPLAINER_AUDIO_CACHE_NAME);
@@ -190,7 +294,10 @@ export async function getCachedTtsBlob(
       }
     );
 
-    if (!record || !(record.blob instanceof Blob) || record.blob.size < 100) {
+    if (!record || !(await isValidAudioBlob(record.blob))) {
+      if (record) {
+        void invalidateCachedTtsBlob(voiceName, narrationText);
+      }
       return null;
     }
 
@@ -491,37 +598,37 @@ async function requestTtsFromServerWithRetry(
 
       if (response.ok && contentType.includes('audio/')) {
         const blob = await response.blob();
-        if (blob.size > 100) {
+        if (await isValidAudioBlob(blob)) {
           return blob;
         }
         throw new TtsFetchError(
           'SERVER_UNAVAILABLE',
-          'অডিও ডেটা অসম্পূর্ণ এসেছে।'
+          'সার্ভার থেকে পাওয়া বাংলা অডিও ফাইল অসম্পূর্ণ বা সঠিক ফরম্যাটে নেই।'
         );
       }
 
       if (response.status === 404) {
         throw new TtsFetchError(
           'STATIC_FALLBACK',
-          'এই ঠিকানায় সার্ভার টিটিএস এন্ডপয়েন্ট (/api/tts) চালু নেই — সাবটাইটেলসহ ভিডিও চলছে।'
+          'এই ঠিকানায় সার্ভার টিটিএস এন্ডপয়েন্ট (/api/tts) চালু নেই — অনুগ্রহ করে অ্যাপের মূল সার্ভার লিংক থেকে খুলুন।'
         );
       }
 
       if (response.status === 401 || response.status === 403) {
         throw new TtsFetchError(
           'SERVER_UNAVAILABLE',
-          'অন্য অ্যাকাউন্ট/প্রক্সির অনুমতির কারণে সার্ভার ভয়েস ব্লক হয়েছে — অনুগ্রহ করে শেয়ার্ড অ্যাপ বা মূল লিংকে পুনরায় লগইন করুন।'
+          `অন্য অ্যাকাউন্ট/প্রক্সির অনুমতির কারণে সার্ভার ভয়েস ব্লক হয়েছে (HTTP ${response.status}) — অনুগ্রহ করে শেয়ার্ড অ্যাপ বা মূল লিংকে পুনরায় লগইন করুন।`
         );
       }
 
       if (response.ok && !contentType.includes('application/json')) {
         throw new TtsFetchError(
           'STATIC_FALLBACK',
-          'সার্ভার টিটিএস সাড়া না দিয়ে HTML পেজ ফিরে এসেছে — অনুগ্রহ করে অ্যাপের সার্ভার লিংক থেকে খুলুন।'
+          'সার্ভার টিটিএস অডিওর বদলে HTML পেজ ফিরে এসেছে — অনুগ্রহ করে শেয়ার্ড/সার্ভার লিংক থেকে অ্যাপটি খুলুন।'
         );
       }
 
-      let serverMsg = 'বাংলা ভয়েস তৈরি করা যায়নি।';
+      let serverMsg = `বাংলা ভয়েস তৈরি করা যায়নি (HTTP ${response.status})।`;
       if (contentType.includes('application/json')) {
         const errBody = (await response.json().catch(() => null)) as {
           error?: string;

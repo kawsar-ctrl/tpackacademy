@@ -263,6 +263,39 @@ function enqueueAudioItems(
   );
 }
 
+async function isValidSwAudioBlob(blob: Blob): Promise<boolean> {
+  if (!(blob instanceof Blob) || blob.size < 128) return false;
+  try {
+    const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+    if (header.length < 12) return false;
+    // RIFF....WAVE
+    if (
+      header[0] === 0x52 &&
+      header[1] === 0x49 &&
+      header[2] === 0x46 &&
+      header[3] === 0x46 &&
+      header[8] === 0x57 &&
+      header[9] === 0x41 &&
+      header[10] === 0x56 &&
+      header[11] === 0x45
+    ) {
+      return true;
+    }
+    // OggS / fLaC / ID3 / MP3
+    if (
+      (header[0] === 0x4f && header[1] === 0x67 && header[2] === 0x67 && header[3] === 0x53) ||
+      (header[0] === 0x66 && header[1] === 0x4c && header[2] === 0x61 && header[3] === 0x43) ||
+      (header[0] === 0x49 && header[1] === 0x44 && header[2] === 0x33) ||
+      (header[0] === 0xff && (header[1] & 0xe0) === 0xe0)
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function fetchAndStoreAudioItem(
   cache: Cache,
   item: SwAudioPrecacheItem
@@ -272,7 +305,11 @@ async function fetchAndStoreAudioItem(
   try {
     const existing = await cache.match(item.url);
     if (existing && existing.ok) {
-      return 'already';
+      const existingBlob = await existing.clone().blob();
+      if (await isValidSwAudioBlob(existingBlob)) {
+        return 'already';
+      }
+      await cache.delete(item.url).catch(() => {});
     }
 
     let response = await fetch(item.url, {
@@ -302,7 +339,7 @@ async function fetchAndStoreAudioItem(
     }
 
     const blob = await response.blob();
-    if (blob.size <= 100) {
+    if (!(await isValidSwAudioBlob(blob))) {
       return 'failed';
     }
 
@@ -334,6 +371,7 @@ async function registerManifestBatch(
     try {
       const res = await fetch('/api/tts/manifest', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: chunk.map((c) => ({

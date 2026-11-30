@@ -276,10 +276,13 @@ async function synthesizeBengaliTtsWithRetry(
         })
       ]);
 
-      const base64Audio =
-        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const parts = response.candidates?.[0]?.content?.parts ?? [];
+      const audioPart = parts.find(
+        (p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data.length > 64
+      );
+      const base64Audio = audioPart?.inlineData?.data;
 
-      if (base64Audio && base64Audio.length > 64) {
+      if (base64Audio) {
         return ensureWavBuffer(Buffer.from(base64Audio, 'base64'));
       }
       lastError = new Error('Empty audio payload from TTS model');
