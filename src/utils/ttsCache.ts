@@ -10,6 +10,12 @@ export const EXPLAINER_AUDIO_CACHE_NAME = 'tpack-explainer-audio-v1';
 const MAX_CACHED_SCENES = 500;
 const MAX_TOTAL_BYTES = 200 * 1024 * 1024; // 200 MB safe browser quota cap
 const DEFAULT_FETCH_TIMEOUT_MS = 35000;
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+export function resolveApiUrl(apiPath: string): string {
+  const normalized = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalized}` : normalized;
+}
 
 export type TtsVoiceName = 'Kore' | 'Zephyr' | 'Puck';
 
@@ -579,9 +585,9 @@ async function requestTtsFromServerWithRetry(
     try {
       // Local SW CacheStorage and IndexedDB were already checked in getCachedTtsBlob,
       // so go directly to POST /api/tts on cache misses to avoid a wasted 404 roundtrip.
-      const response = await fetch('/api/tts', {
+      const response = await fetch(resolveApiUrl('/api/tts'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: API_BASE_URL ? 'omit' : 'same-origin',
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
@@ -610,7 +616,7 @@ async function requestTtsFromServerWithRetry(
       if (response.status === 404) {
         throw new TtsFetchError(
           'STATIC_FALLBACK',
-          'এই ঠিকানায় সার্ভার টিটিএস এন্ডপয়েন্ট (/api/tts) চালু নেই — অনুগ্রহ করে অ্যাপের মূল সার্ভার লিংক থেকে খুলুন।'
+          'এই ঠিকানায় Node.js সার্ভার (/api/tts) চালু নেই — এটি স্ট্যাটিক সাইট হিসেবে চলছে; Hostinger Node.js App বা মূল সার্ভার লিংক থেকে চালু করুন।'
         );
       }
 

@@ -43,6 +43,7 @@ import {
   getSavedTtsVoicePreference,
   invalidateCachedTtsBlob,
   prefetchLessonTtsAudio,
+  resolveApiUrl,
   saveTtsVoicePreference,
   TtsFetchError,
   type TtsVoiceName
@@ -2078,7 +2079,7 @@ export const InteractiveVideoPlayer: React.FC<InteractiveVideoPlayerProps> = ({
     setVoiceError(null);
     try {
       const audioBase64 = await blobToBase64(audioBlob);
-      const response = await fetch('/api/quiz/voice-answer', {
+      const response = await fetch(resolveApiUrl('/api/quiz/voice-answer'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

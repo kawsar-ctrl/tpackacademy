@@ -19,6 +19,13 @@ import {
 const EXPLAINER_AUDIO_CACHE = 'tpack-explainer-audio-v1';
 const MAX_AUTO_SYNTH_PER_SESSION = 6;
 const SW_FETCH_TIMEOUT_MS = 35000;
+const SW_API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+function resolveSwApiUrl(apiPath: string): string {
+  if (/^https?:\/\//i.test(apiPath)) return apiPath;
+  const normalized = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  return SW_API_BASE_URL ? `${SW_API_BASE_URL}${normalized}` : normalized;
+}
 
 interface SwAudioPrecacheItem {
   url: string;
@@ -312,15 +319,15 @@ async function fetchAndStoreAudioItem(
       await cache.delete(item.url).catch(() => {});
     }
 
-    let response = await fetch(item.url, {
+    let response = await fetch(resolveSwApiUrl(item.url), {
       method: 'GET',
-      credentials: 'same-origin',
+      credentials: SW_API_BASE_URL ? 'omit' : 'same-origin',
       signal: controller.signal
     });
     if (response.status === 404) {
-      response = await fetch('/api/tts', {
+      response = await fetch(resolveSwApiUrl('/api/tts'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: SW_API_BASE_URL ? 'omit' : 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           'X-TTS-Priority': 'normal'
@@ -369,9 +376,9 @@ async function registerManifestBatch(
     if (abortRequested) break;
     const chunk = items.slice(i, i + 40);
     try {
-      const res = await fetch('/api/tts/manifest', {
+      const res = await fetch(resolveSwApiUrl('/api/tts/manifest'), {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: SW_API_BASE_URL ? 'omit' : 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: chunk.map((c) => ({

@@ -376,6 +376,28 @@ function ensureWavBuffer(rawBuffer: Buffer): Buffer {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.APP_URL || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter((o) => Boolean(o) && o !== 'MY_APP_URL');
+
+  app.use('/api', (req: Request, res: Response, next) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+    if (origin && (allowedOrigins.includes('*') || allowedOrigins.includes(origin))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-TTS-Priority, Range');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, X-TTS-Cache, X-TTS-Audio-URL');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.post(
     '/api/quiz/voice-answer',
@@ -1081,7 +1103,15 @@ Rules:
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const runningCompiledBundle =
+    path.basename(process.argv[1] || '').toLowerCase() === 'server.js';
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const indexPath = path.join(distDir, 'index.html');
+  const useProductionStatic =
+    process.env.NODE_ENV === 'production' ||
+    (runningCompiledBundle && fs.existsSync(indexPath));
+
+  if (!useProductionStatic) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1089,15 +1119,27 @@ Rules:
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    const indexPath = path.join(distDir, 'index.html');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        }
+      })
+    );
     app.use((req: Request, res: Response, next) => {
       if (req.path.startsWith('/api/')) {
         res.status(404).json({ error: 'API route not found' });
         return;
       }
       if (fs.existsSync(indexPath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(indexPath);
         return;
       }
